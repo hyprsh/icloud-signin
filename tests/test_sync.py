@@ -1,4 +1,9 @@
 import io
+import json
+import signal
+import subprocess
+import sys
+import time
 from contextlib import redirect_stdout
 
 from icloud_signin import sync
@@ -58,3 +63,18 @@ class SyncTest(PageTest):
         code, _ = self.run_sync()
         self.assertNotEqual(code, 0)
         self.assertEqual(self.status("alice"), {**self.status("alice"), "state": "failed", "last_sync": last_sync})
+
+    def test_a_stopped_sync_doesnt_stay_syncing(self):
+        # systemd stops the job with SIGTERM, which podman passes on.
+        self.apple("needs_code")
+        config = {k: str(v) if not isinstance(v, list) else v for k, v in vars(self.config).items()}
+        job = subprocess.Popen([sys.executable, "-c", (
+            "import json, sys; from pathlib import Path; from icloud_signin import sync; "
+            "from icloud_signin.config import Config; c = json.loads(sys.argv[1]); "
+            "c.update({k: Path(c[k]) for k in ('secrets', 'state', 'photos')}); "
+            "sys.exit(sync.run(Config(**c), 'alice', poll=60))"), json.dumps(config)])
+        while self.status("alice")["state"] != "syncing":
+            time.sleep(0.1)
+        job.send_signal(signal.SIGTERM)
+        self.assertNotEqual(job.wait(10), 0)
+        self.assertEqual(self.status("alice")["state"], "failed")

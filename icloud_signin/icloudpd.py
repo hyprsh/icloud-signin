@@ -4,7 +4,7 @@ Nothing outside the container reaches that port: it's never published."""
 import json
 import subprocess
 import threading
-from urllib.error import URLError
+from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -51,11 +51,12 @@ class Icloudpd:
                     self.last_error = line.split("ERROR", 1)[1].strip()
 
     def webui(self):
-        """icloudpd's /api/status, or None until its WebUI is up."""
+        """icloudpd's /api/status, or None while its WebUI isn't up: not yet,
+        or no longer, as icloudpd exits."""
         try:
             with urlopen(self.config.webui + "/api/status", timeout=5) as response:
                 return json.load(response)
-        except (URLError, ConnectionError, TimeoutError):
+        except (OSError, HTTPException, ValueError):
             return None
 
     def send_code(self, code):

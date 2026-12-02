@@ -4,6 +4,7 @@ code to the user's devices; the code completes it."""
 import re
 import threading
 import time
+from urllib.error import URLError
 
 from icloud_signin import records
 from icloud_signin.icloudpd import Icloudpd
@@ -45,6 +46,9 @@ class SignIns:
             self._expire()
             if self.pending and self.pending.user != user:
                 raise SignInError(409, f"{self.pending.user}'s sign-in is waiting for a code. Try again in a few minutes.")
+            # Two icloudpds would both write the user's session.
+            if records.photos_status(self.config, user)["state"] == "syncing":
+                raise SignInError(409, f"{user}'s nightly copy is running. Try again once it's done.")
             # Starting again asks Apple for a new code.
             self.cancel()
             run = Icloudpd(self.config, user, "--auth-only")
@@ -63,7 +67,12 @@ class SignIns:
             if not re.fullmatch(r"\d{6}", code):
                 raise SignInError(400, "The code is the six digits shown on the iPhone.")
             run = self.pending
-            run.send_code(code)
+            try:
+                run.send_code(code)
+            except URLError:
+                # It stopped, or no longer waits for a code.
+                self.cancel()
+                raise SignInError(409, "icloudpd no longer waits for a code. Start again with /api/signin.")
             if self._wait(run, self.code_timeout, lambda status: status["status"] == "need_mfa" and status["error"]):
                 raise SignInError(400, "Wrong code. Check it and send it again, or start again for a new one.")
             self.pending = None

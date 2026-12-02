@@ -4,6 +4,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
+from icloud_signin import records
 from tests.helpers import PageTest
 
 
@@ -82,6 +83,20 @@ class SignInTest(PageTest):
         status, body = self.post("/api/signin", {"user": "bob", "service": "photos"})
         self.assertEqual(status, 409)
         self.assertIn("alice", body["error"])
+
+
+    def test_a_code_icloudpd_no_longer_waits_for_asks_to_start_again(self):
+        self.apple("needs_code")
+        self.post("/api/signin", {"user": "alice", "service": "photos"})
+        urlopen(Request(self.config.webui + "/code", data=b"code=123456")).close()
+        status, body = self.post("/api/code", {"user": "alice", "service": "photos", "code": "123456"})
+        self.assertEqual(status, 409)
+        self.assertIn("Start again", body["error"])
+
+    def test_no_signin_while_that_users_copy_runs(self):
+        records.write(self.config, "alice", "sync", {"state": "syncing"})
+        status, body = self.post("/api/signin", {"user": "alice", "service": "photos"})
+        self.assertEqual((status, body["state"]), (409, "syncing"))
 
 
 class RequestTest(PageTest):
