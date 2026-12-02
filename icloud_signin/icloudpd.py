@@ -1,0 +1,82 @@
+"""One icloudpd process for one user, driven through its WebUI on 127.0.0.1.
+Nothing outside the container reaches that port: it's never published."""
+
+import json
+import subprocess
+import threading
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+
+class Icloudpd:
+    def __init__(self, config, user, *args):
+        self.config, self.user = config, user
+        self.last_error = None
+        self.process = subprocess.Popen(
+            [
+                *config.icloudpd,
+                "--username", config.apple_id(user),
+                "--password", config.apple_password(user),
+                "--password-provider", "parameter",
+                # The WebUI is how the page sends the code, and how the
+                # nightly sync notices that one is needed.
+                "--mfa-provider", "webui",
+                "--webui-api",
+                "--webui-host", "127.0.0.1",
+                "--cookie-directory", str(config.state / "session"),
+                # Advanced Data Protection: replays icloud.com's consent, which
+                # the user approves once on their iPhone.
+                "--adp-web-access",
+                "--no-progress-bar",
+                "--log-level", "info",
+                *args,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.logger = threading.Thread(target=self._log, daemon=True)
+        self.logger.start()
+
+    def _log(self):
+        # icloudpd's log, into the container's, and its last error for the
+        # API. Its log lines carry no passwords or tokens.
+        with self.process.stdout:
+            for line in self.process.stdout:
+                line = line.rstrip()
+                print(f"[{self.user}] {line}", flush=True)
+                if "ERROR" in line:
+                    self.last_error = line.split("ERROR", 1)[1].strip()
+
+    def webui(self):
+        """icloudpd's /api/status, or None until its WebUI is up."""
+        try:
+            with urlopen(self.config.webui + "/api/status", timeout=5) as response:
+                return json.load(response)
+        except (URLError, ConnectionError, TimeoutError):
+            return None
+
+    def send_code(self, code):
+        data = urlencode({"code": code}).encode()
+        with urlopen(self.config.webui + "/code", data=data, timeout=10):
+            pass
+
+    def wait(self):
+        """The exit code, once icloudpd and its log are done."""
+        self.process.wait()
+        self.logger.join()
+        return self.process.returncode
+
+    def exit_code(self):
+        return self.process.poll()
+
+    def stop(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()

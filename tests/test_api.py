@@ -1,0 +1,101 @@
+import json
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+
+from tests.helpers import PageTest
+
+
+class StatusTest(PageTest):
+    def test_a_user_who_never_signed_in_is_expired(self):
+        self.assertEqual(
+            self.status("alice"),
+            {"state": "expired", "last_sync": None, "login_expiry": None},
+        )
+
+
+class SignInTest(PageTest):
+    def test_signin_waits_for_the_code_apple_pushed(self):
+        self.apple("needs_code")
+        status, body = self.post("/api/signin", {"user": "alice", "service": "photos"})
+        self.assertEqual((status, body["state"]), (200, "awaiting_code"))
+        self.assertEqual(self.status("alice")["state"], "awaiting_code")
+        self.assertEqual(self.status("bob")["state"], "expired")
+        args = self.icloudpd_args()
+        self.assertIn("--auth-only", args)
+        self.assertIn("--adp-web-access", args)
+        self.assertEqual(args[args.index("--username") + 1], "alice@example.com")
+
+    def test_the_code_from_the_iphone_completes_the_signin(self):
+        self.apple("needs_code")
+        self.post("/api/signin", {"user": "alice", "service": "photos"})
+        status, body = self.post("/api/code", {"user": "alice", "service": "photos", "code": "123456"})
+        self.assertEqual((status, body["state"]), (200, "ok"))
+        self.assertEqual(self.status("alice")["state"], "ok")
+        # Apple asks again about two months later.
+        self.assertGreater(body["login_expiry"], "2026-")
+
+    def test_a_wrong_code_can_be_sent_again(self):
+        self.apple("needs_code")
+        self.post("/api/signin", {"user": "alice", "service": "photos"})
+        status, body = self.post("/api/code", {"user": "alice", "service": "photos", "code": "654321"})
+        self.assertEqual(status, 400)
+        self.assertIn("Wrong code", body["error"])
+        self.assertEqual(body["state"], "awaiting_code")
+        status, body = self.post("/api/code", {"user": "alice", "service": "photos", "code": "123456"})
+        self.assertEqual((status, body["state"]), (200, "ok"))
+
+    def test_a_code_needs_a_signin_first(self):
+        status, body = self.post("/api/code", {"user": "alice", "service": "photos", "code": "123456"})
+        self.assertEqual(status, 409)
+        self.assertIn("/api/signin", body["error"])
+
+    def test_a_code_sent_too_late_asks_to_start_again(self):
+        self.apple("needs_code")
+        self.server.signins.code_lifetime = 1
+        self.post("/api/signin", {"user": "alice", "service": "photos"})
+        time.sleep(1.2)
+        self.assertEqual(self.status("alice")["state"], "expired")
+        status, body = self.post("/api/code", {"user": "alice", "service": "photos", "code": "123456"})
+        self.assertEqual(status, 409)
+        self.assertIn("expired", body["error"])
+
+    def test_a_valid_session_signs_in_without_a_code(self):
+        self.apple("signed_in")
+        status, body = self.post("/api/signin", {"user": "alice", "service": "photos"})
+        self.assertEqual((status, body["state"]), (200, "ok"))
+
+    def test_a_refused_password_says_what_apple_said_and_nothing_secret(self):
+        self.apple("bad_password")
+        status, body = self.post("/api/signin", {"user": "alice", "service": "photos"})
+        self.assertEqual(status, 502)
+        self.assertIn("Invalid email/password combination", body["error"])
+        self.assertEqual(body["state"], "expired")
+        _, page = self.get("/api/status")
+        for answer in (json.dumps(body), page):
+            self.assertNotIn("secret-pw", answer)
+
+    def test_one_signin_waits_for_a_code_at_a_time(self):
+        self.apple("needs_code")
+        self.post("/api/signin", {"user": "alice", "service": "photos"})
+        status, body = self.post("/api/signin", {"user": "bob", "service": "photos"})
+        self.assertEqual(status, 409)
+        self.assertIn("alice", body["error"])
+
+
+class RequestTest(PageTest):
+    def test_unknown_users_and_services_are_refused(self):
+        self.assertEqual(self.post("/api/signin", {"user": "eve", "service": "photos"})[0], 400)
+        self.assertEqual(self.post("/api/signin", {"user": "alice", "service": "drive"})[0], 400)
+
+    def test_only_json_starts_a_signin(self):
+        request = Request(self.url + "/api/signin", data=b"user=alice&service=photos")
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request)
+        self.assertEqual(error.exception.code, 415)
+
+    def test_the_page_is_served(self):
+        status, body = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("/api/signin", body)

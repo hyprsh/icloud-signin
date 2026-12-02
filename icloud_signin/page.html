@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iCloud sign-in</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --ok: #2a7d4f; --bad: #b3261e; --wait: #9a6700; }
+  body { font: 15px/1.5 ui-sans-serif, -apple-system, "Helvetica Neue", sans-serif; margin: 2.5rem 1.25rem; max-width: 46rem; }
+  h1 { font-size: 1.1rem; margin: 0 0 .25rem; }
+  p.lede { color: var(--muted); margin: 0 0 2rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+  th, td { padding: .6rem .75rem .6rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.state { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .85rem; }
+  .ok { color: var(--ok); } .expired, .failed { color: var(--bad); } .awaiting_code, .syncing { color: var(--wait); }
+  button, input { font: inherit; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 3px; background: none; color: inherit; }
+  button { cursor: pointer; }
+  input { width: 6.5ch; font-family: ui-monospace, Menlo, monospace; letter-spacing: .1em; }
+  .error { color: var(--bad); font-size: .85rem; margin-top: .35rem; }
+  footer { margin-top: 2.5rem; color: var(--muted); font-size: .85rem; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: .85em; }
+</style>
+</head>
+<body>
+<h1>iCloud sign-in</h1>
+<p class="lede">server copies each person's iCloud Photos every night. About every two months Apple asks for a new code. <b>Sign in</b> makes Apple send it to that person's iPhone; enter it here within a few minutes. The first time, the iPhone also asks to allow access: allow it.</p>
+<table>
+  <thead><tr><th>Person</th><th>Service</th><th>State</th><th>Last copy</th><th>Login until about</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<footer>Agents: <code>GET /api/status</code>, then <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>.</footer>
+<script>
+const rows = document.getElementById("rows");
+const errors = {};
+const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never";
+
+async function call(path, body) {
+  const key = body.user + "/" + body.service;
+  delete errors[key];
+  document.activeElement.blur();
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await response.json();
+  if (!response.ok) errors[key] = answer.error;
+  await refresh();
+}
+
+function row(user, service, s) {
+  const tr = document.createElement("tr");
+  const action = s.state === "awaiting_code"
+    ? `<form><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="code" required> <button>Send</button></form>`
+    : `<button>Sign in</button>`;
+  const error = errors[user + "/" + service];
+  tr.innerHTML = `<td>${user}</td><td>${service}</td><td class="state ${s.state}">${s.state.replace("_", " ")}</td>` +
+    `<td>${day(s.last_sync)}</td><td>${s.login_expiry ? day(s.login_expiry) : "–"}</td><td>${action}</td>`;
+  if (error) tr.lastChild.insertAdjacentHTML("beforeend", `<div class="error"></div>`), tr.querySelector(".error").textContent = error;
+  const form = tr.querySelector("form");
+  if (form) form.onsubmit = (event) => { event.preventDefault(); form.querySelector("button").disabled = true; call("/api/code", { user, service, code: form.code.value.trim() }); };
+  else tr.querySelector("button").onclick = (event) => { event.target.disabled = true; event.target.textContent = "Asking Apple…"; call("/api/signin", { user, service }); };
+  return tr;
+}
+
+async function refresh() {
+  if (document.activeElement && document.activeElement.name === "code") return;
+  const status = await (await fetch("/api/status")).json();
+  rows.replaceChildren(...Object.entries(status).flatMap(([user, services]) =>
+    Object.entries(services).map(([service, s]) => row(user, service, s))));
+}
+
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# icloud-signin
+
+A small page and JSON API to renew [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader)'s iCloud logins with only the code from the iPhone, and the nightly sync that uses them. It's built for [hyprsh/home](https://github.com/hyprsh/home)'s server, where it runs at `icloud.hypr.sh`, reachable from the LAN and the tailnet only.
+
+The image bundles a pinned icloudpd and has two commands:
+
+- `serve` (the default): the page and the API on port 8000.
+- `sync <user>`: one user's nightly copy of iCloud Photos into `/photos`, in copy mode (nothing is ever deleted), as originals with Live Photo videos, in `YYYY/MM/` folders, with `--adp-web-access`. It never waits for a code. When the login has expired it exits with 75, and its last line names the user and says how to renew the login. Any other failure exits with icloudpd's code.
+
+Both drive icloudpd through its WebUI on the container's own `127.0.0.1:8080`, which is never published. That port is fixed, so the page lets only one sign-in wait for a code at a time.
+
+## Running it
+
+| Mount or variable | What it is |
+|---|---|
+| `ICLOUD_USERS` | The users, space-separated, e.g. `alice bob` |
+| `PAGE_URL` | The page's address, for the expired-login message |
+| `/secrets/<user>/apple-id`, `/secrets/<user>/apple-password` | Each user's Apple ID and its password |
+| `/state` | The icloudpd session (`/state/session`) and each user's sync and sign-in records. It gives full access to the accounts: keep it root-only, and shared between `serve` and `sync` |
+| `/photos` | `sync` only: where the user's photos go |
+
+Each user turns on *Settings > [name] > iCloud > Access iCloud Data on the Web* on their iPhone, and approves the first sign-in there.
+
+## API
+
+There's no login: anyone who reaches the page can read the status and start a sign-in, but finishing one needs the code from the user's iPhone. No answer contains a password, cookie or token. POSTs take JSON with `Content-Type: application/json`.
+
+- `GET /api/status`: `{"<user>": {"photos": {"state", "last_sync", "login_expiry"}}}`. `state` is `ok`, `expired`, `awaiting_code`, `syncing` or `failed` (the last sync failed for another reason than the login). `login_expiry` is an estimate: two months after the last sign-in with a code.
+- `POST /api/signin` with `{"user", "service": "photos"}`: Apple pushes a code to the user's devices, and the answer's `state` is `awaiting_code`. A login that's still good answers `ok` without a code.
+- `POST /api/code` with `{"user", "service": "photos", "code"}`: completes the sign-in within a few minutes of `signin`, and answers `ok`. The first sign-in also waits up to two minutes for the iPhone to allow access.
+
+An error answers with `error`, a sentence to show the person, next to the current state: `400` for a wrong code (send it again) or a bad request, `409` when another user's sign-in is waiting or no sign-in is waiting for this code (start again), `502` when Apple refused the sign-in, `504` when icloudpd didn't finish.
+
+## Development
+
+```sh
+python3 -m unittest
+docker build -t icloud-signin .
+```
+
+The tests run against `tests/fake_icloudpd.py`, a stand-in for icloudpd's WebUI and exit codes. Every push to `main` publishes `ghcr.io/hyprsh/icloud-signin:latest`.
