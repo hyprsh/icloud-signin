@@ -1,4 +1,4 @@
-FROM docker.io/library/python:3.13-slim
+FROM docker.io/library/python:3.15-slim
 
 # icloudpd's wheel ships its own binary. Dependabot keeps the pin current,
 # because icloudpd follows Apple's changes to the sign-in.
