@@ -5,6 +5,7 @@ FAKE_ICLOUDPD picks how the Apple account behaves:
   signed_in     the session is still good: it signs in, downloads, exits 0
   needs_code    the session expired: it waits for a code, 123456 is right
   bad_password  Apple refuses the password: it exits 1
+  one_fails     signed in, but one of the files fails to download: it exits 0
 FAKE_PORT is the WebUI's port, and FAKE_ARGS a file it writes its arguments to.
 """
 
@@ -70,6 +71,11 @@ if "--directory" in args:
     month = Path(args[args.index("--directory") + 1]) / "2026" / "11"
     month.mkdir(parents=True, exist_ok=True)
     (month / "IMG_0001.HEIC").write_text("photo")
-    (month / "IMG_0001_HEVC.MOV").write_text("live photo video")
+    print(f"INFO     Downloaded {month / 'IMG_0001.HEIC'}", flush=True)
+    if mode == "one_fails":
+        print(f"ERROR    Connection lost while downloading {month / 'IMG_0001_HEVC.MOV'}: reset", flush=True)
+    else:
+        (month / "IMG_0001_HEVC.MOV").write_text("live photo video")
+        print(f"INFO     Downloaded {month / 'IMG_0001_HEVC.MOV'}", flush=True)
 time.sleep(0.2)
 sys.exit(0)

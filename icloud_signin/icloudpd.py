@@ -13,6 +13,10 @@ class Icloudpd:
     def __init__(self, config, user, *args):
         self.config, self.user = config, user
         self.last_error = None
+        # What the log says it downloaded, and the errors that left a file
+        # behind. A retry, or a new sign-in, isn't one.
+        self.downloaded = 0
+        self.errors = []
         self.process = subprocess.Popen(
             [
                 *config.icloudpd,
@@ -48,8 +52,12 @@ class Icloudpd:
             for line in self.process.stdout:
                 line = line.rstrip()
                 print(f"[{self.user}] {line}", flush=True)
+                if "Downloaded " in line:
+                    self.downloaded += 1
                 if "ERROR" in line:
                     self.last_error = line.split("ERROR", 1)[1].strip()
+                    if "download" in self.last_error and "retrying after" not in self.last_error:
+                        self.errors.append(self.last_error)
 
     def webui(self):
         """icloudpd's /api/status, or None while its WebUI isn't up: not yet,

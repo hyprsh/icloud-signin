@@ -2,73 +2,265 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="iCloud">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
 <title>iCloud sign-in</title>
 <style>
-  :root { color-scheme: light dark; --line: #8884; --muted: #888; --ok: #2a7d4f; --bad: #b3261e; --wait: #9a6700; }
-  body { font: 15px/1.5 ui-sans-serif, -apple-system, "Helvetica Neue", sans-serif; margin: 2.5rem 1.25rem; max-width: 46rem; }
-  h1 { font-size: 1.1rem; margin: 0 0 .25rem; }
-  p.lede { color: var(--muted); margin: 0 0 2rem; }
-  table { border-collapse: collapse; width: 100%; }
-  th { text-align: left; font-weight: 500; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
-  th, td { padding: .6rem .75rem .6rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-  td.state { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .85rem; }
+  :root { color-scheme: light dark; --bg: #f5f5f7; --card: #fff; --text: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7;
+    --accent: #0071e3; --ok: #248a3d; --bad: #d70015; --wait: #b25000; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #000; --card: #1c1c1e; --text: #f5f5f7; --muted: #98989d; --line: #38383a;
+      --accent: #0a84ff; --ok: #30d158; --bad: #ff453a; --wait: #ff9f0a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%;
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 34rem; margin: 0 auto;
+    padding: max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: .5rem 0 1.25rem; }
+  h1 { font-size: 1.75rem; letter-spacing: -.01em; margin: 0; }
+  h2 { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 .75rem; }
+  .lede { color: var(--muted); margin: 0 0 1.25rem; }
+  .card { background: var(--card); border-radius: 14px; padding: 1rem; margin-bottom: .75rem; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+  .who { font-weight: 600; font-size: 1.1rem; }
+  .state { font-size: .9rem; font-weight: 500; white-space: nowrap; }
+  .state::before { content: "●"; margin-right: .35em; font-size: .7em; vertical-align: .15em; }
   .ok { color: var(--ok); } .expired, .failed { color: var(--bad); } .awaiting_code, .syncing { color: var(--wait); }
-  button, input { font: inherit; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 3px; background: none; color: inherit; }
-  button { cursor: pointer; }
-  input { width: 6.5ch; font-family: ui-monospace, Menlo, monospace; letter-spacing: .1em; }
-  .error { color: var(--bad); font-size: .85rem; margin-top: .35rem; }
-  footer { margin-top: 2.5rem; color: var(--muted); font-size: .85rem; }
-  code { font-family: ui-monospace, Menlo, monospace; font-size: .85em; }
+  .meta { color: var(--muted); font-size: .9rem; margin: .2rem 0 0; }
+  form { display: flex; gap: .5rem; margin-top: .9rem; }
+  button, input { font: inherit; border-radius: 10px; min-height: 2.9rem; }
+  button { flex: 1; border: 0; background: var(--accent); color: #fff; font-weight: 600; padding: 0 1.1rem; cursor: pointer; }
+  button.quiet { background: none; color: var(--accent); box-shadow: inset 0 0 0 1px var(--line); }
+  button.link { flex: 0 0 auto; min-height: 2.2rem; padding: 0 .9rem; background: var(--card); color: var(--accent); }
+  button:disabled { opacity: .55; cursor: default; }
+  input { flex: 1; min-width: 0; padding: 0 .75rem; border: 1px solid var(--line); background: var(--bg); color: inherit;
+    font: 600 1.4rem/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .3em; text-align: center; }
+  input + button { flex: 0 0 auto; }
+  .hint, .error { font-size: .9rem; margin: .6rem 0 0; }
+  .hint { color: var(--muted); } .error { color: var(--bad); }
+  .pick { display: flex; width: 100%; align-items: center; justify-content: space-between; background: var(--card); color: var(--text);
+    font-size: 1.1rem; text-transform: capitalize; margin-bottom: .5rem; min-height: 3.5rem; }
+  .pick .state { text-transform: none; }
+  .numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  .numbers b { display: block; white-space: nowrap; font-size: 1.5rem; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+  .numbers span { color: var(--muted); font-size: .85rem; }
+  .night { margin: 1rem 0 0; padding-top: .9rem; border-top: 1px solid var(--line); }
+  .night p { margin: 0; }
+  .bad { color: var(--bad); }
+  details { margin-top: .5rem; font-size: .85rem; color: var(--muted); }
+  details li { word-break: break-all; margin-top: .25rem; }
+  summary { cursor: pointer; color: var(--bad); }
+  .strip { display: flex; align-items: flex-end; gap: 3px; height: 3rem; margin-top: 1rem; }
+  .strip i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--ok); opacity: .85; }
+  .strip i.failed { background: var(--bad); } .strip i.expired, .strip i.syncing { background: var(--wait); }
+  .strip i.none { background: var(--line); }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; margin-top: .3rem; }
+  footer { color: var(--muted); font-size: .8rem; margin-top: 2rem; }
+  code { font: .95em ui-monospace, "SF Mono", Menlo, monospace; }
 </style>
 </head>
 <body>
-<h1>iCloud sign-in</h1>
-<p class="lede">server copies each person's iCloud Photos every night. About every two months Apple asks for a new code. <b>Sign in</b> makes Apple send it to that person's iPhone; enter it here within a few minutes. The first time, the iPhone also asks to allow access: allow it.</p>
-<table>
-  <thead><tr><th>Person</th><th>Service</th><th>State</th><th>Last copy</th><th>Login until about</th><th></th></tr></thead>
-  <tbody id="rows"></tbody>
-</table>
-<footer>Agents: <code>GET /api/status</code>, then <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>.</footer>
+<main>
+<header><h1 id="title">iCloud</h1><button id="switch" class="link" hidden>Switch</button></header>
+<div id="view"></div>
+<footer>Agents: <code>GET /api/status</code>, <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>. <code>GET /api/stats</code> has each night's copy.</footer>
+</main>
+<script id="status" type="application/json">{{STATUS}}</script>
+<script id="stats" type="application/json">{{STATS}}</script>
 <script>
-const rows = document.getElementById("rows");
+const view = document.getElementById("view");
+const title = document.getElementById("title");
+const switcher = document.getElementById("switch");
+const labels = { ok: "Signed in", expired: "Expired", awaiting_code: "Waiting for code", syncing: "Copying", failed: "Copy failed" };
 const errors = {};
-const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never";
+let status = JSON.parse(document.getElementById("status").textContent);
+let stats = JSON.parse(document.getElementById("stats").textContent);
+let busy = false;
+let picking = false;
+const users = Object.keys(status);
+const asked = new URLSearchParams(location.search).get("user");
+if (users.includes(asked)) localStorage.user = asked;
+if (users.length === 1) localStorage.user = users[0];
+
+const name = (user) => user[0].toUpperCase() + user.slice(1);
+const day = (iso) => {
+  const date = new Date(iso);
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year });
+};
+const time = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const minutes = (from, to) => Math.max(1, Math.round((new Date(to) - new Date(from)) / 60000));
+const number = (n) => n.toLocaleString();
+const size = (bytes) => {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1000)));
+  const value = bytes / 1000 ** i;
+  return value.toFixed(value < 10 ? 1 : 0) + " " + units[i];
+};
+const el = (tag, className, text) => Object.assign(document.createElement(tag), className ? { className } : {}, text != null ? { textContent: text } : {});
 
 async function call(path, body) {
+  busy = true;
   const key = body.user + "/" + body.service;
   delete errors[key];
-  document.activeElement.blur();
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const answer = await response.json();
-  if (!response.ok) errors[key] = answer.error;
+  try {
+    const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const answer = await response.json();
+    if (!response.ok) errors[key] = answer.error;
+  } catch {
+    errors[key] = "server didn't answer. Try again.";
+  }
+  busy = false;
   await refresh();
+  if (path === "/api/signin") document.querySelector("input[name=code]")?.focus();
 }
 
-function row(user, service, s) {
-  const tr = document.createElement("tr");
-  const action = s.state === "awaiting_code"
-    ? `<form><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="code" required> <button>Send</button></form>`
-    : `<button>Sign in</button>`;
-  const error = errors[user + "/" + service];
-  tr.innerHTML = `<td>${user}</td><td>${service}</td><td class="state ${s.state}">${s.state.replace("_", " ")}</td>` +
-    `<td>${day(s.last_sync)}</td><td>${s.login_expiry ? day(s.login_expiry) : "–"}</td><td>${action}</td>`;
-  if (error) tr.lastChild.insertAdjacentHTML("beforeend", `<div class="error"></div>`), tr.querySelector(".error").textContent = error;
-  const form = tr.querySelector("form");
-  if (form) form.onsubmit = (event) => { event.preventDefault(); form.querySelector("button").disabled = true; call("/api/code", { user, service, code: form.code.value.trim() }); };
-  else tr.querySelector("button").onclick = (event) => { event.target.disabled = true; event.target.textContent = "Asking Apple…"; call("/api/signin", { user, service }); };
-  return tr;
+function signin(user, service, s) {
+  const key = user + "/" + service;
+  const div = el("div", "card");
+  const head = el("div", "head");
+  head.append(el("div", "who", "Photos"), el("div", "state " + s.state, labels[s.state] || s.state));
+  div.append(head, el("p", "meta", s.login_expiry ? "Login until about " + day(s.login_expiry) : "Not signed in from this page yet"));
+
+  const form = el("form");
+  const button = el("button");
+  if (s.state === "awaiting_code") {
+    const input = Object.assign(el("input"), { name: "code", inputMode: "numeric", autocomplete: "one-time-code",
+      maxLength: 6, pattern: "[0-9]{6}", placeholder: "••••••", required: true, ariaLabel: "Code from the iPhone" });
+    button.textContent = "Send";
+    form.append(input, button);
+    input.oninput = () => { if (/^\d{6}$/.test(input.value)) form.requestSubmit(); };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      input.blur();
+      input.disabled = button.disabled = true;
+      button.textContent = "Checking…";
+      call("/api/code", { user, service, code: input.value.trim() });
+    };
+    div.append(form, el("p", "hint", `Enter the code shown on ${name(user)}'s iPhone. If it asks to allow access to iCloud data, allow it.`));
+  } else {
+    button.textContent = "Sign in";
+    button.disabled = s.state === "syncing";
+    if (s.state === "ok") button.className = "quiet";
+    form.append(button);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      button.textContent = "Asking Apple…";
+      call("/api/signin", { user, service });
+    };
+    div.append(form);
+    if (s.state !== "ok") div.append(el("p", "hint", `Apple sends a code to ${name(user)}'s iPhone. Every two months or so, it asks for a new one.`));
+  }
+  if (errors[key]) div.append(el("p", "error", errors[key]));
+  return div;
 }
+
+function night(run, now) {
+  const div = el("div", "night");
+  const when = now ? "Copying now, since " + time(run.started_at)
+    : `${day(run.started_at)}, ${time(run.started_at)}` + (run.finished_at ? `, ${minutes(run.started_at, run.finished_at)} min` : "");
+  div.append(el("p", "meta", (now ? "" : "Last copy · ") + when));
+  const line = el("p");
+  if (run.state === "expired") line.append(el("span", "bad", "Not copied: the login had expired."));
+  else {
+    line.append(`${number(run.new)} new ${run.new === 1 ? "file" : "files"}` + (now ? " so far" : ""));
+    if (run.failed) line.append(" · ", el("span", "bad", `${number(run.failed)} not copied`));
+    else if (run.state === "failed") line.append(" · ", el("span", "bad", "the copy failed"));
+  }
+  div.append(line);
+  if (run.errors?.length) {
+    const details = el("details");
+    const list = el("ul");
+    run.errors.forEach((error) => list.append(el("li", "", error)));
+    details.append(el("summary", "", run.failed > run.errors.length ? `Why (first ${run.errors.length})` : "Why"), list);
+    div.append(details);
+  }
+  return div;
+}
+
+function strip(runs) {
+  const last = runs.slice(-14);
+  const top = Math.max(1, ...last.map((run) => run.new || 0));
+  const bars = el("div", "strip");
+  for (let i = last.length; i < 14; i++) bars.append(el("i", "none"));
+  for (const run of last) {
+    const bar = el("i", run.state === "ok" && run.failed ? "failed" : run.state);
+    bar.style.height = run.state === "ok" ? `${8 + 92 * Math.log1p(run.new) / Math.log1p(top)}%` : "100%";
+    bar.title = `${day(run.started_at)}: ${run.state === "ok" ? `${run.new} new${run.failed ? `, ${run.failed} not copied` : ""}` : labels[run.state] || run.state}`;
+    bars.append(bar);
+  }
+  const axis = el("div", "axis");
+  axis.append(el("span", "", last.length ? day(last[0].started_at) : ""), el("span", "", "last 14 nights"));
+  return [bars, axis];
+}
+
+function library(user) {
+  const s = stats[user]?.photos;
+  const div = el("div", "card");
+  div.append(el("h2", "", "Photos copy"));
+  if (!s || (!s.library && !s.runs.length && !s.current)) {
+    div.append(el("p", "meta", "Nothing copied yet. The copy runs every night at 01:30."));
+    return div;
+  }
+  if (s.library) {
+    const numbers = el("div", "numbers");
+    for (const [value, label] of [[number(s.library.photos), "photos"], [number(s.library.videos), "videos"], [size(s.library.bytes), "on server"]]) {
+      const cell = el("div");
+      cell.append(el("b", "", value), el("span", "", label));
+      numbers.append(cell);
+    }
+    div.append(numbers);
+  }
+  if (s.current) div.append(night(s.current, true));
+  else if (s.runs.length) div.append(night(s.runs.at(-1), false));
+  if (s.runs.length) div.append(...strip(s.runs));
+  return div;
+}
+
+function picker() {
+  title.textContent = "Who are you?";
+  switcher.hidden = true;
+  const div = el("div");
+  div.append(el("p", "lede", "server copies iCloud Photos every night. Pick your name to see your copy and renew your login."));
+  for (const user of users) {
+    const button = el("button", "pick");
+    const s = status[user].photos;
+    button.append(el("span", "", user), el("span", "state " + s.state, labels[s.state] || s.state));
+    button.onclick = () => { localStorage.user = user; picking = false; render(); };
+    div.append(button);
+  }
+  return div;
+}
+
+function render() {
+  const user = localStorage.user;
+  if (picking || !users.includes(user)) return view.replaceChildren(picker());
+  title.textContent = name(user);
+  switcher.hidden = users.length < 2;
+  view.replaceChildren(...Object.entries(status[user]).map(([service, s]) => signin(user, service, s)), library(user));
+}
+
+switcher.onclick = () => { picking = true; render(); };
 
 async function refresh() {
-  if (document.activeElement && document.activeElement.name === "code") return;
-  const status = await (await fetch("/api/status")).json();
-  rows.replaceChildren(...Object.entries(status).flatMap(([user, services]) =>
-    Object.entries(services).map(([service, s]) => row(user, service, s))));
+  const input = document.querySelector("input[name=code]");
+  if (busy || (input && !input.disabled && (input.value || document.activeElement === input))) return;
+  try {
+    [status, stats] = await Promise.all(["/api/status", "/api/stats"].map(async (path) => (await fetch(path)).json()));
+    render();
+  } catch {}
 }
 
-refresh();
+render();
 setInterval(refresh, 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 </script>
 </body>
 </html>

@@ -7,6 +7,8 @@ The image bundles a pinned icloudpd and has two commands:
 - `serve` (the default): the page and the API on port 8000.
 - `sync <user>`: one user's nightly copy of iCloud Photos into `/photos`, in copy mode (nothing is ever deleted), as originals with Live Photo videos, in `YYYY/MM/` folders, with `--ignore-indexing-state`, because iCloud may keep reporting a library as indexing while it lists fine. It never waits for a code, though Apple may push one to the iPhone on the night the login expires, because icloudpd asks for it before it knows nobody's there. When the login has expired it exits with 75, and its last line names the user and says how to renew the login. Any other failure exits with icloudpd's code.
 
+The page opens on a choice of user, which the browser remembers; **Switch** changes it, and `/?user=<user>` opens one directly. Each user's dashboard shows their login, the size of their copy, the last night's copy with any files it couldn't download and why, and the last 14 nights. It installs to the home screen as an app.
+
 Both drive icloudpd through its WebUI on the container's own `127.0.0.1:8080`, which is never published. That port is fixed, so the page lets only one sign-in wait for a code at a time.
 
 ## Running it
@@ -27,6 +29,7 @@ Each user turns on *Settings > [name] > iCloud > Access iCloud Data on the Web* 
 There's no login: anyone who reaches the page can read the status and start a sign-in, but finishing one needs the code from the user's iPhone. No answer contains a password, cookie or token. POSTs take JSON with `Content-Type: application/json`.
 
 - `GET /api/status`: `{"<user>": {"photos": {"state", "last_sync", "login_expiry"}}}`. `state` is `ok`, `expired`, `awaiting_code`, `syncing` or `failed` (the last sync failed for another reason than the login). `login_expiry` is an estimate: two months after the last sign-in with a code.
+- `GET /api/stats`: `{"<user>": {"photos": {"library", "runs", "current"}}}`. `library` is `{"photos", "videos", "bytes"}` as of the last good sync, or `null`. `runs` are the last 30 nights, oldest first, each `{"started_at", "finished_at", "state", "new", "failed", "errors"}`: `state` is `ok`, `expired` or `failed`, `new` the files downloaded, `failed` the files that weren't, and `errors` the first five reasons. `current` is the sync running now, with its counts so far, or `null`.
 - `POST /api/signin` with `{"user", "service": "photos"}`: Apple pushes a code to the user's devices, and the answer's `state` is `awaiting_code`. A login that's still good answers `ok` without a code.
 - `POST /api/code` with `{"user", "service": "photos", "code"}`: completes the sign-in within a few minutes of `signin`, and answers `ok`. With Advanced Data Protection, the first sign-in also waits up to two minutes for the iPhone to allow access.
 

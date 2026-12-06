@@ -119,3 +119,16 @@ class RequestTest(PageTest):
         status, body = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn("/api/signin", body)
+
+    def test_the_page_comes_with_the_status_so_it_shows_at_once(self):
+        _, body = self.get("/?user=bob")
+        for data in ("/api/status", "/api/stats"):
+            self.assertIn(self.get(data)[1], body)
+
+    def test_the_page_installs_as_an_app(self):
+        _, manifest = self.get("/manifest.webmanifest")
+        icons = json.loads(manifest)["icons"]
+        for icon in icons:
+            with urlopen(self.url + icon["src"]) as response:
+                self.assertEqual(response.headers["Content-Type"], "image/png")
+                self.assertTrue(response.read().startswith(b"\x89PNG"))

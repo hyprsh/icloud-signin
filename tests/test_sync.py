@@ -6,7 +6,7 @@ import sys
 import time
 from contextlib import redirect_stdout
 
-from icloud_signin import sync
+from icloud_signin import records, sync
 from tests.helpers import PageTest
 
 
@@ -85,3 +85,43 @@ class SyncTest(PageTest):
         job.send_signal(signal.SIGTERM)
         self.assertNotEqual(job.wait(10), 0)
         self.assertEqual(self.status("alice")["state"], "failed")
+
+
+class StatsTest(SyncTest):
+    def stats(self, user="alice"):
+        _, body = self.get("/api/stats")
+        return json.loads(body)[user]["photos"]
+
+    def test_a_copy_counts_what_it_downloaded_and_the_whole_library(self):
+        self.apple("signed_in")
+        self.run_sync()
+        stats = self.stats()
+        self.assertEqual(stats["library"], {"photos": 1, "videos": 1, "bytes": len("photo") + len("live photo video")})
+        run = stats["runs"][-1]
+        self.assertEqual((run["state"], run["new"], run["failed"], run["errors"]), ("ok", 2, 0, []))
+        self.assertLessEqual(run["started_at"], run["finished_at"])
+        self.assertIsNone(stats["current"])
+
+    def test_a_file_that_failed_counts_as_not_copied_with_the_reason(self):
+        self.apple("one_fails")
+        self.run_sync()
+        run = self.stats()["runs"][-1]
+        self.assertEqual((run["new"], run["failed"]), (1, 1))
+        self.assertIn("Connection lost while downloading", run["errors"][0])
+
+    def test_an_expired_login_is_a_night_without_a_copy(self):
+        self.apple("needs_code")
+        self.run_sync()
+        run = self.stats()["runs"][-1]
+        self.assertEqual((run["state"], run["new"]), ("expired", 0))
+
+    def test_the_history_keeps_the_last_thirty_nights(self):
+        self.apple("signed_in")
+        records.write(self.config, "alice", "sync", {"runs": [{"state": "ok"}] * 30})
+        self.run_sync()
+        runs = self.stats()["runs"]
+        self.assertEqual(len(runs), 30)
+        self.assertEqual(runs[-1]["new"], 2)
+
+    def test_a_user_who_never_copied_has_no_stats(self):
+        self.assertEqual(self.stats("bob"), {"library": None, "runs": [], "current": None})
