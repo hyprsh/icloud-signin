@@ -56,7 +56,8 @@
   .bad { color: var(--bad); }
   details { margin-top: .5rem; font-size: .85rem; color: var(--muted); }
   details li { word-break: break-all; margin-top: .25rem; }
-  summary { cursor: pointer; color: var(--bad); }
+  summary { cursor: pointer; color: var(--accent); }
+  .night summary { color: var(--bad); }
   .strip { display: flex; align-items: flex-end; gap: 3px; height: 3rem; margin-top: 1rem; }
   .strip i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--ok); opacity: .85; }
   .strip i.failed { background: var(--bad); } .strip i.expired, .strip i.syncing { background: var(--wait); }
@@ -69,7 +70,18 @@
   .job { color: var(--muted); font-size: .85rem; margin: .9rem 0 0; }
   .live { color: var(--wait); }
   .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; margin-top: .3rem; }
-  footer { color: var(--muted); font-size: .8rem; margin-top: 2rem; }
+  footer { color: var(--muted); font-size: .8rem; margin-top: 1.5rem; }
+  .hero .big { font-size: 1.35rem; font-weight: 600; letter-spacing: -.01em; margin: 0 0 .25rem; }
+  .hero.act { box-shadow: inset 0 0 0 2px var(--accent); }
+  .parts, .history { list-style: none; padding: 0; margin: .8rem 0 0; }
+  .parts li { display: flex; justify-content: space-between; padding: .45rem 0; border-top: 1px solid var(--line); }
+  .parts li span:last-child { color: var(--muted); }
+  .parts li::before { content: "✓"; color: var(--ok); font-weight: 700; width: 1.4rem; }
+  .parts li.warn::before { content: "!"; color: var(--wait); }
+  .parts li span:first-child { flex: 1; }
+  .history li { padding: .4rem 0; border-top: 1px solid var(--line); font-size: .9rem; color: var(--muted); }
+  .history li b { color: var(--text); font-weight: 600; margin-right: .25rem; }
+  button.more { display: block; margin: 0 auto .75rem; background: none; color: var(--accent); font-weight: 500; }
   code { font: .95em ui-monospace, "SF Mono", Menlo, monospace; }
 </style>
 </head>
@@ -77,7 +89,7 @@
 <main>
 <header><h1 id="title">iCloud</h1><button id="switch" class="link" hidden>Switch</button></header>
 <div id="view"></div>
-<footer>Agents: <code>GET /api/status</code>, <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>. <code>GET /api/stats</code> has each night's copy, and <code>GET /api/events</code> streams both as they change.</footer>
+<footer id="agents" hidden>Agents: <code>GET /api/status</code>, <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>. <code>GET /api/stats</code> has each night's copy, and <code>GET /api/events</code> streams both as they change. <code>GET /api/logs?user=</code> has the last copies' logs.</footer>
 </main>
 <script id="status" type="application/json">{{STATUS}}</script>
 <script id="stats" type="application/json">{{STATS}}</script>
@@ -130,13 +142,8 @@ async function call(path, body) {
   if (path === "/api/signin") document.querySelector("input[name=code]")?.focus();
 }
 
-function signin(user, service, s) {
-  const key = user + "/" + service;
-  const div = el("div", "card");
-  const head = el("div", "head");
-  head.append(el("div", "who", "Photos"), el("div", "state " + s.state, labels[s.state] || s.state));
-  div.append(head, el("p", "meta", s.login_expiry ? "Login until about " + day(s.login_expiry) : "Not signed in from this page yet"));
-
+// The sign-in, as a form: Sign in, or the code once Apple sent one.
+function signinForm(user, service, s, again) {
   const form = el("form");
   const button = el("button");
   if (s.state === "awaiting_code") {
@@ -152,11 +159,10 @@ function signin(user, service, s) {
       button.textContent = "Checking…";
       call("/api/code", { user, service, code: input.value.trim() });
     };
-    div.append(form, el("p", "hint", `Enter the code shown on ${name(user)}'s iPhone. If it asks to allow access to iCloud data, allow it.`));
   } else {
-    button.textContent = "Sign in";
+    button.textContent = again ? "Sign in again" : "Sign in";
     button.disabled = s.state === "syncing";
-    if (s.state === "ok") button.className = "quiet";
+    if (again) button.className = "quiet";
     form.append(button);
     form.onsubmit = (event) => {
       event.preventDefault();
@@ -164,10 +170,131 @@ function signin(user, service, s) {
       button.textContent = "Asking Apple…";
       call("/api/signin", { user, service });
     };
-    div.append(form);
-    if (s.state !== "ok") div.append(el("p", "hint", `Apple sends a code to ${name(user)}'s iPhone. Every two months or so, it asks for a new one.`));
   }
-  if (errors[key]) div.append(el("p", "error", errors[key]));
+  const error = errors[user + "/" + service];
+  return error ? [form, el("p", "error", error)] : [form];
+}
+
+// What a night copied, part by part, for the overview and the history.
+function parts(user) {
+  const photos = stats[user]?.photos?.runs?.at(-1);
+  const mirror = stats[user]?.mirror?.runs?.at(-1);
+  const result = [];
+  if (photos) result.push({
+    label: "Photos",
+    ok: photos.state === "ok" && !photos.failed,
+    text: photos.state === "expired" ? "the login had expired"
+      : photos.failed ? `${number(photos.failed)} didn't copy` : photos.state === "ok" ? "copied" : "didn't finish",
+    at: photos.finished_at,
+  });
+  if (mirror) for (const [key, label] of [["mail", "Mail"], ["contacts", "Contacts"], ["calendars", "Calendars"]])
+    result.push({ label, ok: mirror[key].state === "ok", text: mirror[key].state === "ok" ? "copied" : "didn't copy", at: mirror.finished_at });
+  return result;
+}
+
+// The one card a user needs: whether everything is fine, or what to do.
+function overview(user) {
+  const s = status[user].photos;
+  const photos = stats[user]?.photos || {};
+  const mirrorCurrent = stats[user]?.mirror?.current;
+  const div = el("div", "card hero");
+  if (s.state === "expired" || s.state === "awaiting_code") {
+    div.classList.add("act");
+    if (s.state === "expired") div.append(el("div", "big", "Sign in to keep copying your photos"),
+      el("p", "meta", `Apple asks for this about every two months. Tap Sign in, and a code appears on ${name(user)}'s iPhone.`));
+    else div.append(el("div", "big", "Enter the code from the iPhone"),
+      el("p", "meta", `It just appeared on ${name(user)}'s iPhone. If the iPhone also asks to allow access to iCloud data, allow it.`));
+    div.append(...signinForm(user, "photos", s));
+    return div;
+  }
+  if (photos.current || mirrorCurrent) {
+    div.append(el("div", "big live", "Copying now…"));
+    const c = photos.current;
+    if (c?.total) {
+      const bar = el("div", "bar");
+      const fill = el("i");
+      fill.style.width = `${Math.min(100, 100 * c.checked / c.total)}%`;
+      bar.append(fill);
+      div.append(bar, el("p", "meta", `${Math.floor(100 * c.checked / c.total)}% of the photos checked${c.new ? `, ${number(c.new)} new so far` : ""}`));
+    } else div.append(el("p", "meta", c ? "Looking for new photos." : "Copying the mail, contacts and calendars."));
+    return div;
+  }
+  const items = parts(user);
+  const bad = items.filter((item) => !item.ok);
+  if (!items.length) {
+    div.append(el("div", "big", "All set"), el("p", "meta", "The first copy runs tonight. Nothing to do."));
+    return div;
+  }
+  const last = items.map((item) => item.at).filter(Boolean).sort().at(-1);
+  div.append(el("div", "big", bad.length ? "Mostly copied" : "Everything is copied"),
+    el("p", "meta", (last ? `Last copy ${day(last)}, ${time(last)}. ` : "") + (bad.length ? "Nothing to do: it tries again tonight." : "Nothing to do.")));
+  const list = el("ul", "parts");
+  for (const item of items) {
+    const li = el("li", item.ok ? "good" : "warn");
+    li.append(el("span", "", item.label), el("span", "", item.text));
+    list.append(li);
+  }
+  div.append(list);
+  return div;
+}
+
+// The login, for the details: until when, and signing in again.
+function signin(user, service, s) {
+  const div = el("div", "card");
+  const head = el("div", "head");
+  head.append(el("div", "who", "Photos login"), el("div", "state " + s.state, labels[s.state] || s.state));
+  div.append(head, el("p", "meta", s.login_expiry ? "Good until about " + day(s.login_expiry) : "Not signed in from this page yet"));
+  if (s.state !== "expired" && s.state !== "awaiting_code") div.append(...signinForm(user, service, s, true));
+  return div;
+}
+
+// The last nights, newest first, in words.
+function history(user) {
+  const nights = new Map();
+  const add = (run, text) => {
+    const key = new Date(run.started_at).toDateString();
+    if (!nights.has(key)) nights.set(key, { at: run.started_at, texts: [] });
+    nights.get(key).texts.push(text);
+  };
+  for (const run of stats[user]?.mirror?.runs || []) {
+    const failed = ["mail", "contacts", "calendars"].filter((k) => run[k].state !== "ok");
+    add(run, failed.length ? `${failed.join(", ")} didn't copy` : "mail, contacts and calendars copied");
+  }
+  for (const run of stats[user]?.photos?.runs || [])
+    add(run, run.state === "expired" ? "photos: the login had expired"
+      : `photos: ${number(run.new)} new` + (run.failed ? `, ${number(run.failed)} didn't copy` : "") + (run.state === "failed" && !run.failed ? ", didn't finish" : ""));
+  if (!nights.size) return [];
+  const div = el("div", "card");
+  div.append(el("h2", "", "History"));
+  const list = el("ul", "history");
+  for (const night of [...nights.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 14)) {
+    const li = el("li");
+    li.append(el("b", "", day(night.at)), " " + night.texts.join(" · "));
+    list.append(li);
+  }
+  div.append(list);
+  return [div];
+}
+
+// The last copies' logs, loaded when asked for.
+let logs = null;
+function logsCard(user) {
+  const div = el("div", "card");
+  div.append(el("h2", "", "Logs"));
+  const button = el("button", "quiet", logs?.user === user ? "Load again" : "Show the last copies' logs");
+  button.type = "button";
+  button.onclick = async () => {
+    button.disabled = true;
+    try { logs = { user, ...await (await fetch(`/api/logs?user=${encodeURIComponent(user)}`)).json() }; } catch {}
+    render();
+  };
+  const form = el("form");
+  form.append(button);
+  div.append(form);
+  if (logs?.user === user) {
+    div.append(fold("log-photos", "Photos", el("pre", "", logs.photos.join("\n") || "No log yet.")),
+      fold("log-mirror", "Mail, contacts and calendars", el("pre", "", logs.mirror.join("\n") || "No log yet.")));
+  }
   return div;
 }
 
@@ -374,7 +501,7 @@ function notifications(user) {
   div.append(el("h2", "", "Notifications"));
   if (!worker) {
     if (!homeScreen) return [];
-    div.append(el("p", "meta", `To hear on this iPhone when ${name(user)}'s login expires, add this page to the Home Screen: tap Share, then Add to Home Screen, and open it from there.`));
+    div.append(el("p", "meta", "To get a notification when you need to sign in, add this page to the Home Screen: tap Share, then Add to Home Screen, and open it from there."));
     return [div];
   }
   if (Notification.permission === "denied") {
@@ -383,7 +510,7 @@ function notifications(user) {
   }
   const mine = device && localStorage.pushUser === user;
   const other = device && localStorage.pushUser && !mine ? ` It gets ${name(localStorage.pushUser)}'s now.` : "";
-  div.append(el("p", "meta", mine ? `This device hears when ${name(user)}'s login expires.` : `Get a notification on this device when ${name(user)}'s login expires.${other}`));
+  div.append(el("p", "meta", mine ? "On: this device tells you when you need to sign in." : `Get a notification on this device when you need to sign in.${other}`));
   const form = el("form");
   const action = (label, className, run) => {
     const button = el("button", className, label);
@@ -396,7 +523,7 @@ function notifications(user) {
     form.append(button);
   };
   if (mine) {
-    action("Send a test", "quiet", test);
+    if (localStorage.details === "on") action("Send a test", "quiet", test);
     action("Turn off", "quiet", turnOff);
   } else action("Turn on", "", turnOn);
   div.append(form);
@@ -408,7 +535,7 @@ function picker() {
   title.textContent = "Who are you?";
   switcher.hidden = true;
   const div = el("div");
-  div.append(el("p", "lede", "server copies iCloud Photos every night. Pick your name to see your copy and renew your login."));
+  div.append(el("p", "lede", "server keeps a copy of your iCloud every night. Pick your name."));
   for (const user of users) {
     const button = el("button", "pick");
     const s = status[user].photos;
@@ -424,8 +551,18 @@ function render() {
   if (picking || !users.includes(user)) return view.replaceChildren(picker());
   title.textContent = name(user);
   switcher.hidden = users.length < 2;
-  view.replaceChildren(...Object.entries(status[user]).map(([service, s]) => signin(user, service, s)), ...notifications(user), library(user), ...mirror(user));
+  const details = localStorage.details === "on";
+  const toggle = el("button", "link more", details ? "Hide details" : "Details");
+  toggle.onclick = () => { localStorage.details = details ? "off" : "on"; render(); };
+  const shown = [overview(user), ...notifications(user), toggle];
+  if (details) shown.push(
+    ...Object.entries(status[user]).map(([service, s]) => signin(user, service, s)),
+    library(user), ...mirror(user), ...history(user), logsCard(user), agents.cloneNode(true));
+  view.replaceChildren(...shown);
 }
+const agents = document.getElementById("agents");
+agents.remove();
+agents.hidden = false;
 
 switcher.onclick = () => { picking = true; render(); };
 

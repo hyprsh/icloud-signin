@@ -1,4 +1,5 @@
 import io
+from urllib.error import HTTPError
 import json
 import signal
 import subprocess
@@ -154,3 +155,19 @@ class StatsTest(SyncTest):
         run = self.stats()["runs"][-1]
         self.assertEqual((run["total"], run["bytes"]), (2, len("photo") + len("live photo video")))
         self.assertNotIn("log", run)
+
+    def test_the_last_copys_log_is_kept_for_the_logs_button(self):
+        self.apple("signed_in")
+        self.run_sync()
+        self.config.mirror.mkdir()
+        (self.config.mirror / "alice.log").write_text("Syncing contacts/card\nerror: Unknown error occurred for contacts/card:\n")
+        _, body = self.get("/api/logs?user=alice")
+        logs = json.loads(body)
+        self.assertTrue(any("Downloaded" in line for line in logs["photos"]))
+        self.assertEqual(logs["mirror"], ["Syncing contacts/card", "error: Unknown error occurred for contacts/card:"])
+        self.assertNotIn("log", self.stats()["runs"][-1])
+
+    def test_logs_are_only_for_known_users(self):
+        with self.assertRaises(HTTPError) as error:
+            self.get("/api/logs?user=eve")
+        self.assertEqual(error.exception.code, 400)

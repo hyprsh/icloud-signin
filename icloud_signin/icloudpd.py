@@ -19,11 +19,11 @@ class Icloudpd:
         # behind. A retry, or a new sign-in, isn't one.
         self.downloaded = 0
         self.errors = []
-        # For the dashboard while it runs: the bytes downloaded, the last
-        # file, and the log's last lines.
+        # For the dashboard: the bytes downloaded and the last file while it
+        # runs, and the log's last lines, which the page's Logs button shows.
         self.bytes = 0
         self.last_file = None
-        self.log = deque(maxlen=5)
+        self.log = deque(maxlen=200)
         self.process = subprocess.Popen(
             [
                 *config.icloudpd,

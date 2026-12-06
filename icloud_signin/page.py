@@ -6,7 +6,7 @@ import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from icloud_signin import records
 from icloud_signin.push import Push
@@ -29,7 +29,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         # /?user=<user> opens that user's dashboard.
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path == "/":
             # The status and stats come inline, so the page shows them
             # without waiting for more requests.
@@ -46,6 +47,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, self.stats())
         elif path == "/api/events":
             self.events()
+        elif path == "/api/logs":
+            user = parse_qs(url.query).get("user", [None])[0]
+            if user not in self.server.config.users:
+                self.json(400, {"error": f"unknown user, one of: {', '.join(self.server.config.users)}"})
+            else:
+                self.json(200, self.logs(user))
         else:
             self.json(404, {"error": "not found"})
 
@@ -142,6 +149,15 @@ class Handler(BaseHTTPRequestHandler):
                 "jobs": {"updated_at": jobs.get("updated_at"), **jobs.get("users", {}).get(user, {})},
             }
         return result
+
+    def logs(self, user):
+        """The last copies' logs: the Photos copy's, and the one the host
+        writes for the mail, contacts and calendars copy, if it does."""
+        try:
+            mirror = (self.server.config.mirror / f"{user}.log").read_text(errors="replace").splitlines()[-200:]
+        except FileNotFoundError:
+            mirror = []
+        return {"photos": records.read(self.server.config, user, "sync").get("log", []), "mirror": mirror}
 
     def events(self):
         """The status and stats each time they change, as server-sent

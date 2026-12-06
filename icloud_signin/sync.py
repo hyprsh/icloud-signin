@@ -34,12 +34,15 @@ def run(config, user, poll=1.0):
         raise
 
 
-def finish(config, user, record, night, state):
+def finish(config, user, record, night, state, run=None):
     # The last file and the log are for watching a copy run.
     night.pop("last_file", None)
     night.pop("log", None)
     night.update(state=state, finished_at=records.now())
     record.update(state=state, finished_at=night["finished_at"], current=None)
+    # The last copy's log, for the page's Logs button.
+    if run:
+        record["log"] = list(run.log)
     record["runs"] = (record.get("runs", []) + [night])[-RUNS:]
     records.write(config, user, "sync", record)
 
@@ -71,7 +74,7 @@ def _watch(config, user, record, night, run, poll):
         status = run.webui()
         if status and status["status"] in ("need_mfa", "need_password"):
             run.stop()
-            finish(config, user, record, night, "expired")
+            finish(config, user, record, night, "expired", run)
             print(
                 f"{user}'s iCloud Photos login has expired. Renew it at {config.page_url}/?user={user}, "
                 f'or with POST {config.page_url}/api/signin {{"user": "{user}", "service": "photos"}}, '
@@ -87,7 +90,7 @@ def _watch(config, user, record, night, run, poll):
     count(night, run)
     if code == 0:
         record.update(last_sync=records.now(), library=library(config.photos))
-    finish(config, user, record, night, "ok" if code == 0 else "failed")
+    finish(config, user, record, night, "ok" if code == 0 else "failed", run)
     return code
 
 
@@ -101,7 +104,7 @@ def count(night, run, status=None):
         errors=run.errors[:ERRORS],
         bytes=run.bytes,
         last_file=run.last_file,
-        log=list(run.log),
+        log=list(run.log)[-5:],
     )
     progress = (status or {}).get("progress") or {}
     if progress.get("photos_count"):
