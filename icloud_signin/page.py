@@ -8,12 +8,15 @@ from importlib.resources import files
 from urllib.parse import urlsplit
 
 from icloud_signin import records
+from icloud_signin.push import Push
 from icloud_signin.signin import SignInError, SignIns
 
 SERVICES = ["photos"]
 
-# The page's app manifest and icons, which make it installable.
+# The page's app manifest and icons, which make it installable, and the
+# service worker that shows its push notifications.
 STATIC = {
+    "/sw.js": "text/javascript",
     "/manifest.webmanifest": "application/manifest+json",
     "/icon-180.png": "image/png",
     "/icon-512.png": "image/png",
@@ -30,7 +33,8 @@ class Handler(BaseHTTPRequestHandler):
             # The status and stats come inline, so the page shows them
             # without waiting for more requests.
             page = files("icloud_signin").joinpath("page.html").read_text()
-            for name, data in (("{{STATUS}}", self.status()), ("{{STATS}}", self.stats())):
+            inline = (("{{STATUS}}", self.status()), ("{{STATS}}", self.stats()), ("{{VAPID}}", self.server.push.vapid.public_key))
+            for name, data in inline:
                 page = page.replace(name, json.dumps(data).replace("</", "<\\/"))
             self.reply(200, page.encode(), "text/html; charset=utf-8")
         elif path in STATIC:
@@ -59,6 +63,9 @@ class Handler(BaseHTTPRequestHandler):
         if user not in config.users:
             self.json(400, {"error": f"unknown user, one of: {', '.join(config.users)}"})
             return
+        if self.path.startswith("/api/push"):
+            self.push(user, body)
+            return
         if service not in SERVICES:
             self.json(400, {"error": f"unknown service, one of: {', '.join(SERVICES)}"})
             return
@@ -76,6 +83,34 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.json(200, self.status()[user][service])
 
+    def push(self, user, body):
+        """A device turns the user's notifications on or off, or asks for a
+        test."""
+        push = self.server.push
+        if self.path == "/api/push":
+            subscription = body.get("subscription")
+            try:
+                subscription = {
+                    "endpoint": str(subscription["endpoint"]),
+                    "keys": {"p256dh": str(subscription["keys"]["p256dh"]), "auth": str(subscription["keys"]["auth"])},
+                }
+            except (KeyError, TypeError):
+                self.json(400, {"error": "send the browser's push subscription, with its endpoint and keys"})
+                return
+            push.subscribe(user, subscription)
+            self.json(200, {"subscribed": True})
+        elif self.path == "/api/push/remove":
+            push.unsubscribe(user, body.get("endpoint"))
+            self.json(200, {"subscribed": False})
+        elif self.path == "/api/push/test":
+            sent = push.send(user, "Notifications are on", "This device will hear when {name}'s iCloud Photos login expires.")
+            if sent:
+                self.json(200, {"sent": sent})
+            else:
+                self.json(409, {"error": f"none of {user}'s devices gets notifications. Turn them on first."})
+        else:
+            self.json(404, {"error": "not found"})
+
     def status(self):
         config, signins = self.server.config, self.server.signins
         result = {}
@@ -88,12 +123,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def stats(self):
         """Each user's library, as of the last good copy, and their last
-        nights' copies, oldest first, with the one running now."""
+        nights' copies, oldest first, with the one running now, and the
+        nights of their mail, contacts and calendars copy, if one runs."""
         result = {}
         for user in self.server.config.users:
             sync = records.read(self.server.config, user, "sync")
             current = sync.get("current") if sync.get("state") == "syncing" else None
-            result[user] = {"photos": {"library": sync.get("library"), "runs": sync.get("runs", []), "current": current}}
+            try:
+                mirror = json.loads((self.server.config.mirror / f"{user}.json").read_text())
+            except FileNotFoundError:
+                mirror = {}
+            result[user] = {
+                "photos": {"library": sync.get("library"), "runs": sync.get("runs", []), "current": current},
+                "mirror": {"runs": mirror.get("runs", [])},
+            }
         return result
 
     def json(self, status, body):
@@ -111,4 +154,5 @@ def make_server(config, host, port):
     server = ThreadingHTTPServer((host, port), Handler)
     server.config = config
     server.signins = SignIns(config)
+    server.push = Push(config)
     return server

@@ -9,6 +9,8 @@ The image bundles a pinned icloudpd and has two commands:
 
 The page opens on a choice of user, which the browser remembers; **Switch** changes it, and `/?user=<user>` opens one directly. Each user's dashboard shows their login, the size of their copy, the last night's copy with any files it couldn't download and why, and the last 14 nights. It installs to the home screen as an app.
 
+A device can turn on notifications for a user on their dashboard: when a sync finds the user's login expired, the page sends one Web Push to each of their devices, which opens their dashboard. On an iPhone, push works once the page is on the Home Screen (iOS 16.4 or later). The page makes its VAPID key on first start, in `/state/vapid-key.pem`, and keeps each user's devices in `/state/<user>/push.json`. Pushes go out to the devices' push services, so the container needs to reach the internet.
+
 Both drive icloudpd through its WebUI on the container's own `127.0.0.1:8080`, which is never published. That port is fixed, so the page lets only one sign-in wait for a code at a time.
 
 ## Running it
@@ -20,6 +22,7 @@ Both drive icloudpd through its WebUI on the container's own `127.0.0.1:8080`, w
 | `PAGE_URL` | The page's address, for the expired-login message |
 | `/secrets/<user>/apple-id`, `/secrets/<user>/apple-password` | Each user's Apple ID and its password |
 | `/state` | The icloudpd session (`/state/session`) and each user's sync and sign-in records. It gives full access to the accounts: keep it root-only, and shared between `serve` and `sync` |
+| `/mirror` | Optional, read-only: `<user>.json`, the nightly copy of the user's mail, contacts and calendars, which another job writes (below) |
 | `/photos` | `sync` only: where the user's photos go |
 
 Each user turns on *Settings > [name] > iCloud > Access iCloud Data on the Web* on their iPhone. With Advanced Data Protection, they also approve the first sign-in there.
@@ -29,16 +32,22 @@ Each user turns on *Settings > [name] > iCloud > Access iCloud Data on the Web* 
 There's no login: anyone who reaches the page can read the status and start a sign-in, but finishing one needs the code from the user's iPhone. No answer contains a password, cookie or token. POSTs take JSON with `Content-Type: application/json`.
 
 - `GET /api/status`: `{"<user>": {"photos": {"state", "last_sync", "login_expiry"}}}`. `state` is `ok`, `expired`, `awaiting_code`, `syncing` or `failed` (the last sync failed for another reason than the login). `login_expiry` is an estimate: two months after the last sign-in with a code.
-- `GET /api/stats`: `{"<user>": {"photos": {"library", "runs", "current"}}}`. `library` is `{"photos", "videos", "bytes"}` as of the last good sync, or `null`. `runs` are the last 30 nights, oldest first, each `{"started_at", "finished_at", "state", "new", "failed", "errors"}`: `state` is `ok`, `expired` or `failed`, `new` the files downloaded, `failed` the files that weren't, and `errors` the first five reasons. `current` is the sync running now, with its counts so far, or `null`.
+- `GET /api/stats`: `{"<user>": {"photos": {"library", "runs", "current"}, "mirror": {"runs"}}}`. `library` is `{"photos", "videos", "bytes"}` as of the last good sync, or `null`. `runs` are the last 30 nights, oldest first, each `{"started_at", "finished_at", "state", "new", "failed", "errors"}`: `state` is `ok`, `expired` or `failed`, `new` the files downloaded, `failed` the files that weren't, and `errors` the first five reasons. `current` is the sync running now, with its counts so far, or `null`. `mirror` is the mail, contacts and calendars record (below), with no runs when there's none.
+- `POST /api/push` with `{"user", "subscription"}`, the browser's push subscription: that device gets the user's notification when their login expires. `POST /api/push/remove` with `{"user", "endpoint"}` turns it off, and `POST /api/push/test` with `{"user"}` sends a test to each of the user's devices.
 - `POST /api/signin` with `{"user", "service": "photos"}`: Apple pushes a code to the user's devices, and the answer's `state` is `awaiting_code`. A login that's still good answers `ok` without a code.
 - `POST /api/code` with `{"user", "service": "photos", "code"}`: completes the sign-in within a few minutes of `signin`, and answers `ok`. With Advanced Data Protection, the first sign-in also waits up to two minutes for the iPhone to allow access.
 
 An error answers with `error`, a sentence to show the person, next to the current state: `400` for a wrong code (send it again) or a bad request, `409` when another user's sign-in is waiting, the user's nightly copy is running, or no sign-in is waiting for this code (start again), `502` when Apple refused the sign-in, `504` when icloudpd didn't finish.
 
+## The mail, contacts and calendars record
+
+`/mirror/<user>.json` is `{"runs": [...]}`, the last nights, oldest first, each `{"started_at", "finished_at", "mail": {"state", "messages", "bytes"}, "contacts": {"state", "contacts"}, "calendars": {"state", "calendars", "events"}}`, where each `state` is `ok` or `failed`. `GET /api/stats` passes it on as each user's `mirror`, and the dashboard shows it.
+
 ## Development
 
 ```sh
-python3 -m unittest
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m unittest
 docker build -t icloud-signin .
 ```
 

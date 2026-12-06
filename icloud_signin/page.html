@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="iCloud">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -60,6 +61,7 @@
   .strip i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--ok); opacity: .85; }
   .strip i.failed { background: var(--bad); } .strip i.expired, .strip i.syncing { background: var(--wait); }
   .strip i.none { background: var(--line); }
+  .strip.thin { height: .9rem; }
   .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; margin-top: .3rem; }
   footer { color: var(--muted); font-size: .8rem; margin-top: 2rem; }
   code { font: .95em ui-monospace, "SF Mono", Menlo, monospace; }
@@ -73,6 +75,7 @@
 </main>
 <script id="status" type="application/json">{{STATUS}}</script>
 <script id="stats" type="application/json">{{STATS}}</script>
+<script id="vapid" type="application/json">{{VAPID}}</script>
 <script>
 const view = document.getElementById("view");
 const title = document.getElementById("title");
@@ -197,7 +200,7 @@ function strip(runs) {
     bars.append(bar);
   }
   const axis = el("div", "axis");
-  axis.append(el("span", "", last.length ? day(last[0].started_at) : ""), el("span", "", "last 14 nights"));
+  axis.append(el("span", "", last.length === 14 ? day(last[0].started_at) : ""), el("span", "", "last 14 nights"));
   return [bars, axis];
 }
 
@@ -224,6 +227,130 @@ function library(user) {
   return div;
 }
 
+function mirror(user) {
+  const runs = stats[user]?.mirror?.runs || [];
+  if (!runs.length) return [];
+  const div = el("div", "card");
+  div.append(el("h2", "", "Mail, contacts and calendars"));
+  const last = runs.at(-1), before = runs.at(-2);
+  const numbers = el("div", "numbers");
+  for (const [value, label] of [[number(last.mail.messages), "messages"], [number(last.contacts.contacts), "contacts"], [number(last.calendars.events), "events"]]) {
+    const cell = el("div");
+    cell.append(el("b", "", value), el("span", "", label));
+    numbers.append(cell);
+  }
+  div.append(numbers);
+
+  const part = el("div", "night");
+  part.append(el("p", "meta", `Last copy · ${day(last.started_at)}, ${time(last.started_at)}, ${minutes(last.started_at, last.finished_at)} min`));
+  const line = el("p");
+  const parts = [
+    ["Mail", last.mail, before && last.mail.messages - before.mail.messages, "messages"],
+    ["Contacts", last.contacts, before && last.contacts.contacts - before.contacts.contacts, ""],
+    ["Calendars", last.calendars, before && last.calendars.events - before.calendars.events, "events"],
+  ];
+  parts.forEach(([label, p, change, unit], i) => {
+    if (i) line.append(" · ");
+    if (p.state !== "ok") return line.append(el("span", "bad", `${label} failed`));
+    line.append(label + (change ? ` ${change > 0 ? "+" : "−"}${number(Math.abs(change))}` : " ✓"));
+  });
+  part.append(line, el("p", "meta", `${size(last.mail.bytes)} of mail, ${number(last.calendars.calendars)} calendars`));
+  div.append(part);
+
+  const bars = el("div", "strip thin");
+  const shown = runs.slice(-14);
+  for (let i = shown.length; i < 14; i++) bars.append(el("i", "none"));
+  for (const run of shown) {
+    const failed = ["mail", "contacts", "calendars"].filter((k) => run[k].state !== "ok");
+    const bar = el("i", failed.length ? "failed" : "ok");
+    bar.style.height = "100%";
+    bar.title = `${day(run.started_at)}: ${failed.length ? failed.join(", ") + " failed" : "copied"}`;
+    bars.append(bar);
+  }
+  const axis = el("div", "axis");
+  axis.append(el("span", "", shown.length === 14 ? day(shown[0].started_at) : ""), el("span", "", "last 14 nights"));
+  div.append(bars, axis);
+  return [div];
+}
+
+// Push: one user's notifications per device. iOS has push only for a page
+// opened from the Home Screen.
+const vapid = Uint8Array.from(atob(JSON.parse(document.getElementById("vapid").textContent).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const worker = "serviceWorker" in navigator && "PushManager" in window ? navigator.serviceWorker.register("/sw.js") : null;
+const homeScreen = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+let device = null;
+let pushNote = "";
+
+async function post(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return { ok: response.ok, answer: await response.json() };
+}
+
+async function turnOn(user) {
+  // Asked first, while the tap still counts as one.
+  if (await Notification.requestPermission() !== "granted") {
+    pushNote = "Notifications weren't allowed.";
+    return;
+  }
+  const registration = await worker;
+  const subscription = device || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid });
+  const before = localStorage.pushUser;
+  if (before && before !== user) await post("/api/push/remove", { user: before, endpoint: subscription.endpoint });
+  const { ok, answer } = await post("/api/push", { user, subscription: subscription.toJSON() });
+  if (!ok) return pushNote = answer.error;
+  localStorage.pushUser = user;
+  device = subscription;
+  pushNote = "";
+}
+
+async function turnOff(user) {
+  await post("/api/push/remove", { user, endpoint: device.endpoint });
+  await device.unsubscribe();
+  delete localStorage.pushUser;
+  device = null;
+  pushNote = "";
+}
+
+async function test(user) {
+  const { ok, answer } = await post("/api/push/test", { user });
+  pushNote = ok ? "Sent. It shows in a few seconds." : answer.error;
+}
+
+function notifications(user) {
+  const div = el("div", "card");
+  div.append(el("h2", "", "Notifications"));
+  if (!worker) {
+    if (!homeScreen) return [];
+    div.append(el("p", "meta", `To hear on this iPhone when ${name(user)}'s login expires, add this page to the Home Screen: tap Share, then Add to Home Screen, and open it from there.`));
+    return [div];
+  }
+  if (Notification.permission === "denied") {
+    div.append(el("p", "meta", "Notifications are blocked for this page. Allow them in the browser's or the iPhone's settings."));
+    return [div];
+  }
+  const mine = device && localStorage.pushUser === user;
+  const other = device && localStorage.pushUser && !mine ? ` It gets ${name(localStorage.pushUser)}'s now.` : "";
+  div.append(el("p", "meta", mine ? `This device hears when ${name(user)}'s login expires.` : `Get a notification on this device when ${name(user)}'s login expires.${other}`));
+  const form = el("form");
+  const action = (label, className, run) => {
+    const button = el("button", className, label);
+    button.type = "button";
+    button.onclick = async () => {
+      form.querySelectorAll("button").forEach((b) => b.disabled = true);
+      try { await run(user); } catch (error) { pushNote = error.message; }
+      render();
+    };
+    form.append(button);
+  };
+  if (mine) {
+    action("Send a test", "quiet", test);
+    action("Turn off", "quiet", turnOff);
+  } else action("Turn on", "", turnOn);
+  div.append(form);
+  if (pushNote) div.append(el("p", "hint", pushNote));
+  return [div];
+}
+
 function picker() {
   title.textContent = "Who are you?";
   switcher.hidden = true;
@@ -244,7 +371,7 @@ function render() {
   if (picking || !users.includes(user)) return view.replaceChildren(picker());
   title.textContent = name(user);
   switcher.hidden = users.length < 2;
-  view.replaceChildren(...Object.entries(status[user]).map(([service, s]) => signin(user, service, s)), library(user));
+  view.replaceChildren(...Object.entries(status[user]).map(([service, s]) => signin(user, service, s)), ...notifications(user), library(user), ...mirror(user));
 }
 
 switcher.onclick = () => { picking = true; render(); };
@@ -259,6 +386,7 @@ async function refresh() {
 }
 
 render();
+worker?.then(async (registration) => { device = await registration.pushManager.getSubscription(); render(); });
 setInterval(refresh, 10000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 </script>

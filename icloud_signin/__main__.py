@@ -12,7 +12,9 @@ def main():
     config = Config.from_env()
     match sys.argv[1:]:
         case ["serve"]:
-            make_server(config, "0.0.0.0", 8000).serve_forever()
+            server = make_server(config, "0.0.0.0", 8000)
+            server.push.watch()
+            server.serve_forever()
         case ["sync", user] if user in config.users:
             sys.exit(sync.run(config, user))
         case _:

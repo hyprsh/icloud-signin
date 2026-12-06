@@ -16,6 +16,9 @@ class Config:
     state: Path
     # Where the nightly sync downloads one user's photos.
     photos: Path
+    # <user>.json: the nightly copy of each user's mail, contacts and
+    # calendars, which another job writes, for the dashboard. Optional.
+    mirror: Path
     # The page, for the expired-login message.
     page_url: str
     icloudpd: list[str]
@@ -30,6 +33,7 @@ class Config:
             secrets=Path("/secrets"),
             state=Path("/state"),
             photos=Path("/photos"),
+            mirror=Path("/mirror"),
             page_url=os.environ["PAGE_URL"],
             icloudpd=["icloudpd"],
             webui="http://127.0.0.1:8080",

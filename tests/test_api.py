@@ -132,3 +132,19 @@ class RequestTest(PageTest):
             with urlopen(self.url + icon["src"]) as response:
                 self.assertEqual(response.headers["Content-Type"], "image/png")
                 self.assertTrue(response.read().startswith(b"\x89PNG"))
+
+
+class MirrorTest(PageTest):
+    def test_the_mail_contacts_and_calendars_copy_shows_with_the_photos(self):
+        night = {
+            "started_at": "2026-12-06T01:00:00+01:00", "finished_at": "2026-12-06T01:04:00+01:00",
+            "mail": {"state": "ok", "messages": 1200, "bytes": 90000000},
+            "contacts": {"state": "ok", "contacts": 310},
+            "calendars": {"state": "failed", "calendars": 4, "events": 2100},
+        }
+        self.config.mirror.mkdir()
+        (self.config.mirror / "alice.json").write_text(json.dumps({"runs": [night]}))
+        _, body = self.get("/api/stats")
+        stats = json.loads(body)
+        self.assertEqual(stats["alice"]["mirror"], {"runs": [night]})
+        self.assertEqual(stats["bob"]["mirror"], {"runs": []})
