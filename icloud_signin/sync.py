@@ -35,6 +35,10 @@ def _sync(config, user, record, poll):
         # default. Copy mode: nothing here deletes, in iCloud or in the copy.
         "--size", "original",
         "--live-photo-size", "original",
+        # iCloud may keep reporting a library as indexing while it lists
+        # fine. Copy mode makes that safe: what a night misses, the next
+        # night's listing picks up.
+        "--ignore-indexing-state",
     )
     try:
         return _watch(config, user, record, run, poll)

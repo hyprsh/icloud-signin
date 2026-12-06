@@ -5,7 +5,7 @@ A small page and JSON API to renew [icloudpd](https://github.com/icloud-photos-d
 The image bundles a pinned icloudpd and has two commands:
 
 - `serve` (the default): the page and the API on port 8000.
-- `sync <user>`: one user's nightly copy of iCloud Photos into `/photos`, in copy mode (nothing is ever deleted), as originals with Live Photo videos, in `YYYY/MM/` folders. It never waits for a code, though Apple may push one to the iPhone on the night the login expires, because icloudpd asks for it before it knows nobody's there. When the login has expired it exits with 75, and its last line names the user and says how to renew the login. Any other failure exits with icloudpd's code.
+- `sync <user>`: one user's nightly copy of iCloud Photos into `/photos`, in copy mode (nothing is ever deleted), as originals with Live Photo videos, in `YYYY/MM/` folders, with `--ignore-indexing-state`, because iCloud may keep reporting a library as indexing while it lists fine. It never waits for a code, though Apple may push one to the iPhone on the night the login expires, because icloudpd asks for it before it knows nobody's there. When the login has expired it exits with 75, and its last line names the user and says how to renew the login. Any other failure exits with icloudpd's code.
 
 Both drive icloudpd through its WebUI on the container's own `127.0.0.1:8080`, which is never published. That port is fixed, so the page lets only one sign-in wait for a code at a time.
 

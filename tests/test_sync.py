@@ -28,6 +28,7 @@ class SyncTest(PageTest):
         self.assertEqual(args[args.index("--size") + 1], "original")
         self.assertIn("--adp-web-access", args)
         self.assertNotIn("--auth-only", args)
+        self.assertIn("--ignore-indexing-state", args)
         status = self.status("alice")
         self.assertEqual(status["state"], "ok")
         self.assertIsNotNone(status["last_sync"])
