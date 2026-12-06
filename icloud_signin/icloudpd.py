@@ -25,11 +25,12 @@ class Icloudpd:
                 "--webui-api",
                 "--webui-host", "127.0.0.1",
                 "--cookie-directory", str(config.state / "session"),
-                # Advanced Data Protection: replays icloud.com's consent, which
-                # the user approves once on their iPhone.
-                "--adp-web-access",
                 "--no-progress-bar",
                 "--log-level", "info",
+                # Advanced Data Protection: replays icloud.com's consent, which
+                # the user approves once on their iPhone. Without it, the
+                # consent never comes and the sign-in times out.
+                *(["--adp-web-access"] if user in config.adp_users else []),
                 *args,
             ],
             stdin=subprocess.DEVNULL,

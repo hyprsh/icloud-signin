@@ -28,6 +28,11 @@ class SignInTest(PageTest):
         self.assertIn("--adp-web-access", args)
         self.assertEqual(args[args.index("--username") + 1], "alice@example.com")
 
+    def test_only_advanced_data_protection_users_ask_for_web_access(self):
+        self.apple("needs_code")
+        self.post("/api/signin", {"user": "bob", "service": "photos"})
+        self.assertNotIn("--adp-web-access", self.icloudpd_args())
+
     def test_the_code_from_the_iphone_completes_the_signin(self):
         self.apple("needs_code")
         self.post("/api/signin", {"user": "alice", "service": "photos"})

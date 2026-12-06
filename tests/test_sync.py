@@ -32,6 +32,12 @@ class SyncTest(PageTest):
         self.assertEqual(status["state"], "ok")
         self.assertIsNotNone(status["last_sync"])
 
+    def test_a_user_without_advanced_data_protection_skips_web_access(self):
+        self.apple("signed_in")
+        code, _ = self.run_sync("bob")
+        self.assertEqual(code, 0)
+        self.assertNotIn("--adp-web-access", self.icloudpd_args())
+
     def test_deletions_in_icloud_never_reach_the_copy(self):
         self.apple("signed_in")
         self.run_sync()

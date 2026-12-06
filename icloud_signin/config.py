@@ -6,6 +6,9 @@ from pathlib import Path
 @dataclass
 class Config:
     users: list[str]
+    # The users with Advanced Data Protection, whose sign-in needs icloud.com's
+    # web access consent.
+    adp_users: list[str]
     # <user>/apple-id and <user>/apple-password.
     secrets: Path
     # The icloudpd session, shared by the page and the nightly sync, and each
@@ -23,6 +26,7 @@ class Config:
     def from_env(cls):
         return cls(
             users=os.environ["ICLOUD_USERS"].split(),
+            adp_users=os.environ.get("ICLOUD_ADP_USERS", "").split(),
             secrets=Path("/secrets"),
             state=Path("/state"),
             photos=Path("/photos"),

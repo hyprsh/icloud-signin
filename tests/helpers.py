@@ -21,7 +21,8 @@ def free_port():
 
 
 class AppTest(unittest.TestCase):
-    """A Config for alice and bob, with icloudpd swapped for the fake."""
+    """A Config for alice, who uses Advanced Data Protection, and bob, who
+    doesn't, with icloudpd swapped for the fake."""
 
     def setUp(self):
         tmp = Path(tempfile.mkdtemp())
@@ -34,6 +35,7 @@ class AppTest(unittest.TestCase):
         os.environ.update(FAKE_PORT=str(port), FAKE_ARGS=str(self.args_file))
         self.config = Config(
             users=["alice", "bob"],
+            adp_users=["alice"],
             secrets=tmp / "secrets",
             state=tmp / "state",
             photos=tmp / "photos",
