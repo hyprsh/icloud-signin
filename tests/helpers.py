@@ -40,6 +40,7 @@ class AppTest(unittest.TestCase):
             state=tmp / "state",
             photos=tmp / "photos",
             mirror=tmp / "mirror",
+            runs=tmp / "runs",
             page_url="https://icloud.example.com",
             icloudpd=[sys.executable, str(FAKE)],
             webui=f"http://127.0.0.1:{port}",

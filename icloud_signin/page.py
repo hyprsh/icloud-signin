@@ -13,6 +13,8 @@ from icloud_signin.push import Push
 from icloud_signin.signin import SignInError, SignIns
 
 SERVICES = ["photos"]
+# The copy jobs the host runs for each user, which the page can ask for.
+JOBS = ["photos", "mirror"]
 
 # The page's app manifest and icons, which make it installable, and the
 # service worker that shows its push notifications.
@@ -76,6 +78,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/push"):
             self.push(user, body)
             return
+        if self.path == "/api/run":
+            self.run(user, body.get("job"))
+            return
         if service not in SERVICES:
             self.json(400, {"error": f"unknown service, one of: {', '.join(SERVICES)}"})
             return
@@ -121,6 +126,24 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.json(404, {"error": "not found"})
 
+    def run(self, user, job):
+        """Asks the host for one of the user's copies now: the page leaves a
+        request in the runs folder, and the host starts the job and takes
+        the request away."""
+        config = self.server.config
+        if job not in JOBS:
+            self.json(400, {"error": f"unknown job, one of: {', '.join(JOBS)}"})
+            return
+        if not config.runs.is_dir():
+            self.json(404, {"error": "this server doesn't start copies from the page."})
+            return
+        state = host_record(config, "jobs").get("users", {}).get(user, {}).get(job, {}).get("state")
+        if state in ("active", "activating"):
+            self.json(409, {"error": "that copy is running now."})
+            return
+        (config.runs / f"{user}-{job}").touch()
+        self.json(202, {"requested": True})
+
     def status(self):
         config, signins = self.server.config, self.server.signins
         result = {}
@@ -146,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             result[user] = {
                 "photos": {"library": sync.get("library"), "runs": sync.get("runs", []), "current": current},
                 "mirror": {"runs": mirror.get("runs", []), "current": mirror.get("current")},
-                "jobs": {"updated_at": jobs.get("updated_at"), **jobs.get("users", {}).get(user, {})},
+                "jobs": {"updated_at": jobs.get("updated_at"), "can_run": config.runs.is_dir(), **jobs.get("users", {}).get(user, {})},
             }
         return result
 

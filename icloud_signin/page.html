@@ -68,6 +68,8 @@
   .file { font: .8rem ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: .3rem 0 0; }
   pre { font: .75rem/1.4 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-all; margin: .4rem 0 0; }
   .job { color: var(--muted); font-size: .85rem; margin: .9rem 0 0; }
+  .jobline { display: flex; align-items: center; gap: .75rem; margin-top: .9rem; }
+  .jobline .job { flex: 1; margin: 0; }
   .live { color: var(--wait); }
   .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; margin-top: .3rem; }
   footer { color: var(--muted); font-size: .8rem; margin-top: 1.5rem; }
@@ -308,8 +310,26 @@ function fold(key, label, content) {
   return details;
 }
 
+// Run now: asks the host to start the job. It says Starting… until the host
+// reports the job running, or for two minutes.
+const requested = {};
+async function run(user, name) {
+  const key = "run/" + user + "/" + name;
+  requested[key] = Date.now();
+  delete errors[key];
+  render();
+  try {
+    const { ok, answer } = await post("/api/run", { user, job: name });
+    if (!ok) { delete requested[key]; errors[key] = answer.error; }
+  } catch {
+    delete requested[key];
+    errors[key] = "server didn't answer. Try again.";
+  }
+  render();
+}
+
 // A job's health, as the host last wrote it: running, its last exit, and
-// its next run.
+// its next run, with Run now when the host takes runs from the page.
 function job(user, name) {
   const jobs = stats[user]?.jobs;
   const j = jobs?.[name];
@@ -321,7 +341,18 @@ function job(user, name) {
   if (j.next) p.append(`${p.childNodes.length ? " · " : ""}next ${day(j.next)}, ${time(j.next)}`);
   const age = (Date.now() - new Date(jobs.updated_at)) / 60000;
   if (age > 5) p.append(el("span", "bad", ` · server hasn't updated this for ${Math.round(age)} min`));
-  return [p];
+  if (!jobs.can_run) return [p];
+  const key = "run/" + user + "/" + name;
+  const running = j.state === "activating" || j.state === "active";
+  if (running) delete requested[key];
+  const starting = requested[key] && Date.now() - requested[key] < 120000;
+  const button = el("button", "link", starting ? "Starting…" : "Run now");
+  button.type = "button";
+  button.disabled = running || starting;
+  button.onclick = () => run(user, name);
+  const line = el("div", "jobline");
+  line.append(p, button);
+  return errors[key] ? [line, el("p", "error", errors[key])] : [line];
 }
 
 function night(run, now) {

@@ -23,6 +23,7 @@ Both drive icloudpd through its WebUI on the container's own `127.0.0.1:8080`, w
 | `/secrets/<user>/apple-id`, `/secrets/<user>/apple-password` | Each user's Apple ID and its password |
 | `/state` | The icloudpd session (`/state/session`) and each user's sync and sign-in records. It gives full access to the accounts: keep it root-only, and shared between `serve` and `sync` |
 | `/mirror` | Optional, read-only: `<user>.json`, the nightly copy of the user's mail, contacts and calendars, which another job writes (below) |
+| `/runs` | Optional, writable: where **Run now** leaves `<user>-<job>`, `job` being `photos` or `mirror`, for the host to start that copy and remove the file (below) |
 | `/photos` | `sync` only: where the user's photos go |
 
 Each user turns on *Settings > [name] > iCloud > Access iCloud Data on the Web* on their iPhone. With Advanced Data Protection, they also approve the first sign-in there.
@@ -36,6 +37,7 @@ There's no login: anyone who reaches the page can read the status and start a si
 - `GET /api/logs?user=<user>`: `{"photos", "mirror"}`, the last lines of the user's last Photos copy and of the host's `/mirror/<user>.log`, the last mail, contacts and calendars copy's log, if it writes one. The page loads them behind its Logs button.
 - `GET /api/events`: the status and the stats as server-sent events, `{"status", "stats"}` each time either changes. The page listens to it.
 - `POST /api/push` with `{"user", "subscription"}`, the browser's push subscription: that device gets the user's notification when their login expires. `POST /api/push/remove` with `{"user", "endpoint"}` turns it off, and `POST /api/push/test` with `{"user"}` sends a test to each of the user's devices.
+- `POST /api/run` with `{"user", "job"}`, `job` being `photos` or `mirror`: asks the host to start that copy now, and answers `202` with `{"requested": true}`. It answers `409` while `jobs.json` shows the job running, and `404` without `/runs`. `GET /api/stats` has `can_run` in each user's `jobs`.
 - `POST /api/signin` with `{"user", "service": "photos"}`: Apple pushes a code to the user's devices, and the answer's `state` is `awaiting_code`. A login that's still good answers `ok` without a code.
 - `POST /api/code` with `{"user", "service": "photos", "code"}`: completes the sign-in within a few minutes of `signin`, and answers `ok`. With Advanced Data Protection, the first sign-in also waits up to two minutes for the iPhone to allow access.
 
@@ -46,6 +48,8 @@ An error answers with `error`, a sentence to show the person, next to the curren
 `/mirror/<user>.json` is `{"runs": [...]}`, the last nights, oldest first, each `{"started_at", "finished_at", "mail": {"state", "messages", "bytes"}, "contacts": {"state", "contacts"}, "calendars": {"state", "calendars", "events"}}`, where each `state` is `ok` or `failed`. While the copy runs, `current` is `{"started_at", "part"}`, with the part it's on, such as `mail` or `dav`. `GET /api/stats` passes it on as each user's `mirror`, and the dashboard shows it.
 
 `/mirror/jobs.json`, also optional, is the host's view of each user's jobs, written every minute or so: `{"updated_at", "users": {"<user>": {"photos", "mirror"}}}`, each job `{"state", "status", "last_start", "last_end", "next"}`, with systemd's state, the last exit status, and the times. The dashboard shows each job's line, and says when the file is over five minutes old. No user can be called `jobs`.
+
+With `/runs` mounted, each job's line has **Run now**. It leaves an empty file `/runs/<user>-<job>`, and the host starts that job and removes the file, for example with a systemd path unit on `PathExists=`. The button says Starting… until `jobs.json` shows the job running, for at most two minutes.
 
 ## Development
 

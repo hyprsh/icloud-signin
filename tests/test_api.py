@@ -164,8 +164,52 @@ class MirrorTest(PageTest):
             "updated_at": "2026-12-06T14:00:00+01:00", "users": {"alice": {"photos": photos}}}))
         _, body = self.get("/api/stats")
         stats = json.loads(body)
-        self.assertEqual(stats["alice"]["jobs"], {"updated_at": "2026-12-06T14:00:00+01:00", "photos": photos})
-        self.assertEqual(stats["bob"]["jobs"], {"updated_at": "2026-12-06T14:00:00+01:00"})
+        self.assertEqual(stats["alice"]["jobs"], {"updated_at": "2026-12-06T14:00:00+01:00", "can_run": False, "photos": photos})
+        self.assertEqual(stats["bob"]["jobs"], {"updated_at": "2026-12-06T14:00:00+01:00", "can_run": False})
+
+
+class RunTest(PageTest):
+    """A copy started by hand: the page leaves a request where the host
+    starts the job from."""
+
+    def jobs(self, **users):
+        self.config.mirror.mkdir(exist_ok=True)
+        (self.config.mirror / "jobs.json").write_text(json.dumps({"updated_at": "2026-12-06T14:00:00+01:00", "users": users}))
+
+    def test_a_copy_is_asked_for_by_leaving_a_request_for_the_host(self):
+        self.config.runs.mkdir()
+        status, body = self.post("/api/run", {"user": "alice", "job": "photos"})
+        self.assertEqual((status, body), (202, {"requested": True}))
+        self.assertTrue((self.config.runs / "alice-photos").exists())
+        status, _ = self.post("/api/run", {"user": "bob", "job": "mirror"})
+        self.assertEqual(status, 202)
+        self.assertTrue((self.config.runs / "bob-mirror").exists())
+
+    def test_a_running_copy_is_not_asked_for_again(self):
+        self.config.runs.mkdir()
+        self.jobs(alice={"photos": {"state": "active"}})
+        status, body = self.post("/api/run", {"user": "alice", "job": "photos"})
+        self.assertEqual(status, 409)
+        self.assertIn("running", body["error"])
+        self.assertFalse((self.config.runs / "alice-photos").exists())
+
+    def test_without_the_hosts_runs_folder_nothing_can_be_started(self):
+        status, body = self.post("/api/run", {"user": "alice", "job": "photos"})
+        self.assertEqual(status, 404)
+        self.assertIn("server", body["error"])
+
+    def test_unknown_jobs_are_refused(self):
+        self.config.runs.mkdir()
+        status, body = self.post("/api/run", {"user": "alice", "job": "everything"})
+        self.assertEqual(status, 400)
+        self.assertIn("photos, mirror", body["error"])
+
+    def test_the_stats_say_whether_copies_can_be_started(self):
+        _, body = self.get("/api/stats")
+        self.assertFalse(json.loads(body)["alice"]["jobs"]["can_run"])
+        self.config.runs.mkdir()
+        _, body = self.get("/api/stats")
+        self.assertTrue(json.loads(body)["alice"]["jobs"]["can_run"])
 
 
 class EventsTest(PageTest):
