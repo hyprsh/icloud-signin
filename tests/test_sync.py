@@ -3,6 +3,7 @@ import json
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import redirect_stdout
 
@@ -125,3 +126,31 @@ class StatsTest(SyncTest):
 
     def test_a_user_who_never_copied_has_no_stats(self):
         self.assertEqual(self.stats("bob"), {"library": None, "runs": [], "current": None})
+
+    def test_a_running_copy_shows_its_progress_and_its_log(self):
+        self.apple("slow")
+        seen = []
+        done = threading.Event()
+
+        def watch():
+            while not done.is_set():
+                current = self.stats()["current"]
+                if current and current["new"]:
+                    seen.append(current)
+                time.sleep(0.05)
+
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            sync.run(self.config, "alice", poll=0.1)
+        done.set()
+        watcher.join()
+
+        current = seen[0]
+        self.assertEqual((current["checked"], current["total"], current["bytes"]), (1, 2, len("photo")))
+        self.assertTrue(current["last_file"].endswith("IMG_0001.HEIC"))
+        self.assertIn("Downloaded", current["log"][-1])
+        run = self.stats()["runs"][-1]
+        self.assertEqual((run["total"], run["bytes"]), (2, len("photo") + len("live photo video")))
+        self.assertNotIn("log", run)

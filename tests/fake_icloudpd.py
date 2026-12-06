@@ -6,6 +6,7 @@ FAKE_ICLOUDPD picks how the Apple account behaves:
   needs_code    the session expired: it waits for a code, 123456 is right
   bad_password  Apple refuses the password: it exits 1
   one_fails     signed in, but one of the files fails to download: it exits 0
+  slow          signed in, and it waits two seconds after the first file
 FAKE_PORT is the WebUI's port, and FAKE_ARGS a file it writes its arguments to.
 """
 
@@ -22,7 +23,8 @@ mode = os.environ["FAKE_ICLOUDPD"]
 args = sys.argv[1:]
 Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(args))
 
-status = {"state": "syncing", "status": "no_input_needed", "error": None}
+status = {"state": "syncing", "status": "no_input_needed", "error": None,
+          "progress": {"photos_count": 0, "photos_counter": 0, "photos_percent": 0}}
 signed_in = threading.Event()
 
 
@@ -70,12 +72,16 @@ if mode == "needs_code":
 if "--directory" in args:
     month = Path(args[args.index("--directory") + 1]) / "2026" / "11"
     month.mkdir(parents=True, exist_ok=True)
+    status["progress"].update(photos_count=2, photos_counter=1, photos_percent=50)
     (month / "IMG_0001.HEIC").write_text("photo")
     print(f"INFO     Downloaded {month / 'IMG_0001.HEIC'}", flush=True)
+    if mode == "slow":
+        time.sleep(2)
     if mode == "one_fails":
         print(f"ERROR    Connection lost while downloading {month / 'IMG_0001_HEVC.MOV'}: reset", flush=True)
     else:
         (month / "IMG_0001_HEVC.MOV").write_text("live photo video")
         print(f"INFO     Downloaded {month / 'IMG_0001_HEVC.MOV'}", flush=True)
+    status["progress"].update(photos_counter=2, photos_percent=100)
 time.sleep(0.2)
 sys.exit(0)

@@ -62,6 +62,12 @@
   .strip i.failed { background: var(--bad); } .strip i.expired, .strip i.syncing { background: var(--wait); }
   .strip i.none { background: var(--line); }
   .strip.thin { height: .9rem; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); margin: .6rem 0 .3rem; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); transition: width .5s; }
+  .file { font: .8rem ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: .3rem 0 0; }
+  pre { font: .75rem/1.4 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-all; margin: .4rem 0 0; }
+  .job { color: var(--muted); font-size: .85rem; margin: .9rem 0 0; }
+  .live { color: var(--wait); }
   .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; margin-top: .3rem; }
   footer { color: var(--muted); font-size: .8rem; margin-top: 2rem; }
   code { font: .95em ui-monospace, "SF Mono", Menlo, monospace; }
@@ -71,7 +77,7 @@
 <main>
 <header><h1 id="title">iCloud</h1><button id="switch" class="link" hidden>Switch</button></header>
 <div id="view"></div>
-<footer>Agents: <code>GET /api/status</code>, <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>. <code>GET /api/stats</code> has each night's copy.</footer>
+<footer>Agents: <code>GET /api/status</code>, <code>POST /api/signin</code> with <code>{"user", "service"}</code>, then <code>POST /api/code</code> with <code>{"user", "service", "code"}</code>. <code>GET /api/stats</code> has each night's copy, and <code>GET /api/events</code> streams both as they change.</footer>
 </main>
 <script id="status" type="application/json">{{STATUS}}</script>
 <script id="stats" type="application/json">{{STATS}}</script>
@@ -165,6 +171,32 @@ function signin(user, service, s) {
   return div;
 }
 
+// A <details> that stays open across the live updates' re-renders.
+const open = new Set();
+function fold(key, label, content) {
+  const details = el("details");
+  details.open = open.has(key);
+  details.ontoggle = () => details.open ? open.add(key) : open.delete(key);
+  details.append(el("summary", "", label), content);
+  return details;
+}
+
+// A job's health, as the host last wrote it: running, its last exit, and
+// its next run.
+function job(user, name) {
+  const jobs = stats[user]?.jobs;
+  const j = jobs?.[name];
+  if (!j) return [];
+  const p = el("p", "job");
+  if (j.state === "activating" || j.state === "active") p.append(el("span", "live", "Running now"));
+  else if (j.status) p.append(el("span", "bad", `Last run ${j.last_end ? day(j.last_end) + ", " + time(j.last_end) : ""} exited with ${j.status}`));
+  else if (j.last_end) p.append(`Last ran ${day(j.last_end)}, ${time(j.last_end)}`);
+  if (j.next) p.append(`${p.childNodes.length ? " · " : ""}next ${day(j.next)}, ${time(j.next)}`);
+  const age = (Date.now() - new Date(jobs.updated_at)) / 60000;
+  if (age > 5) p.append(el("span", "bad", ` · server hasn't updated this for ${Math.round(age)} min`));
+  return [p];
+}
+
 function night(run, now) {
   const div = el("div", "night");
   const when = now ? "Copying now, since " + time(run.started_at)
@@ -178,12 +210,23 @@ function night(run, now) {
     else if (run.state === "failed") line.append(" · ", el("span", "bad", "the copy failed"));
   }
   div.append(line);
+  if (now) {
+    const seconds = Math.max(1, (Date.now() - new Date(run.started_at)) / 1000);
+    if (run.bytes) div.append(el("p", "meta", `${size(run.bytes)} at ${size(run.bytes / seconds)}/s`));
+    if (run.total) {
+      const bar = el("div", "bar");
+      const fill = el("i");
+      fill.style.width = `${Math.min(100, 100 * run.checked / run.total)}%`;
+      bar.append(fill);
+      div.append(bar, el("p", "meta", `${number(run.checked)} of ${number(run.total)} items in iCloud checked (${Math.floor(100 * run.checked / run.total)}%)`));
+    }
+    if (run.last_file) div.append(el("p", "file", run.last_file));
+    if (run.log?.length) div.append(fold("log", "Log", el("pre", "", run.log.join("\n"))));
+  } else if (run.total) div.append(el("p", "meta", `${number(run.total)} items in iCloud${run.bytes ? `, ${size(run.bytes)} downloaded` : ""}`));
   if (run.errors?.length) {
-    const details = el("details");
     const list = el("ul");
     run.errors.forEach((error) => list.append(el("li", "", error)));
-    details.append(el("summary", "", run.failed > run.errors.length ? `Why (first ${run.errors.length})` : "Why"), list);
-    div.append(details);
+    div.append(fold("why", run.failed > run.errors.length ? `Why (first ${run.errors.length})` : "Why", list));
   }
   return div;
 }
@@ -209,7 +252,7 @@ function library(user) {
   const div = el("div", "card");
   div.append(el("h2", "", "Photos copy"));
   if (!s || (!s.library && !s.runs.length && !s.current)) {
-    div.append(el("p", "meta", "Nothing copied yet. The copy runs every night at 01:30."));
+    div.append(el("p", "meta", "Nothing copied yet. The copy runs every night at 01:30."), ...job(user, "photos"));
     return div;
   }
   if (s.library) {
@@ -224,14 +267,24 @@ function library(user) {
   if (s.current) div.append(night(s.current, true));
   else if (s.runs.length) div.append(night(s.runs.at(-1), false));
   if (s.runs.length) div.append(...strip(s.runs));
+  div.append(...job(user, "photos"));
   return div;
 }
 
 function mirror(user) {
   const runs = stats[user]?.mirror?.runs || [];
-  if (!runs.length) return [];
+  const current = stats[user]?.mirror?.current;
   const div = el("div", "card");
   div.append(el("h2", "", "Mail, contacts and calendars"));
+  if (current) {
+    const part = { mail: "mail", dav: "contacts and calendars" }[current.part] || current.part;
+    div.append(el("p", "live", `Copying ${part} now, since ${time(current.started_at)}`));
+  }
+  if (!runs.length) {
+    if (!current && !stats[user]?.jobs?.mirror) return [];
+    div.append(el("p", "meta", "Nothing copied yet. The copy runs every night at 01:00."), ...job(user, "mirror"));
+    return [div];
+  }
   const last = runs.at(-1), before = runs.at(-2);
   const numbers = el("div", "numbers");
   for (const [value, label] of [[number(last.mail.messages), "messages"], [number(last.contacts.contacts), "contacts"], [number(last.calendars.events), "events"]]) {
@@ -269,7 +322,7 @@ function mirror(user) {
   }
   const axis = el("div", "axis");
   axis.append(el("span", "", shown.length === 14 ? day(shown[0].started_at) : ""), el("span", "", "last 14 nights"));
-  div.append(bars, axis);
+  div.append(bars, axis, ...job(user, "mirror"));
   return [div];
 }
 
@@ -376,19 +429,33 @@ function render() {
 
 switcher.onclick = () => { picking = true; render(); };
 
-async function refresh() {
+// Live updates: the server sends the status and stats as they change. They
+// wait while a code is typed or a request runs.
+let pending = null;
+const typing = () => {
   const input = document.querySelector("input[name=code]");
-  if (busy || (input && !input.disabled && (input.value || document.activeElement === input))) return;
+  return busy || (input && !input.disabled && (input.value || document.activeElement === input));
+};
+function apply() {
+  if (!pending || typing()) return;
+  [status, stats] = [pending.status, pending.stats];
+  pending = null;
+  render();
+}
+
+async function refresh() {
   try {
-    [status, stats] = await Promise.all(["/api/status", "/api/stats"].map(async (path) => (await fetch(path)).json()));
-    render();
+    const [s, t] = await Promise.all(["/api/status", "/api/stats"].map(async (path) => (await fetch(path)).json()));
+    pending = { status: s, stats: t };
+    apply();
   } catch {}
 }
 
 render();
 worker?.then(async (registration) => { device = await registration.pushManager.getSubscription(); render(); });
-setInterval(refresh, 10000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+if ("EventSource" in window) new EventSource("/api/events").onmessage = (event) => { pending = JSON.parse(event.data); apply(); };
+else setInterval(refresh, 10000);
+setInterval(apply, 1000);
 </script>
 </body>
 </html>

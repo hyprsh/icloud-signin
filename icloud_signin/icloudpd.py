@@ -2,7 +2,9 @@
 Nothing outside the container reaches that port: it's never published."""
 
 import json
+import os
 import subprocess
+from collections import deque
 import threading
 from http.client import HTTPException
 from urllib.parse import urlencode
@@ -17,6 +19,11 @@ class Icloudpd:
         # behind. A retry, or a new sign-in, isn't one.
         self.downloaded = 0
         self.errors = []
+        # For the dashboard while it runs: the bytes downloaded, the last
+        # file, and the log's last lines.
+        self.bytes = 0
+        self.last_file = None
+        self.log = deque(maxlen=5)
         self.process = subprocess.Popen(
             [
                 *config.icloudpd,
@@ -52,8 +59,16 @@ class Icloudpd:
             for line in self.process.stdout:
                 line = line.rstrip()
                 print(f"[{self.user}] {line}", flush=True)
+                self.log.append(line)
                 if "Downloaded " in line:
                     self.downloaded += 1
+                    # A path over 96 characters comes shortened, and is
+                    # left out of the bytes.
+                    self.last_file = line.split("Downloaded ", 1)[1]
+                    try:
+                        self.bytes += os.path.getsize(self.last_file)
+                    except OSError:
+                        pass
                 if "ERROR" in line:
                     self.last_error = line.split("ERROR", 1)[1].strip()
                     if "download" in self.last_error and "retrying after" not in self.last_error:

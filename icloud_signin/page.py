@@ -3,6 +3,7 @@ from the LAN and the tailnet only, and finishing a sign-in needs the code
 from the user's iPhone. No answer carries a password, cookie or token."""
 
 import json
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import urlsplit
@@ -43,6 +44,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, self.status())
         elif path == "/api/stats":
             self.json(200, self.stats())
+        elif path == "/api/events":
+            self.events()
         else:
             self.json(404, {"error": "not found"})
 
@@ -123,21 +126,45 @@ class Handler(BaseHTTPRequestHandler):
 
     def stats(self):
         """Each user's library, as of the last good copy, and their last
-        nights' copies, oldest first, with the one running now, and the
-        nights of their mail, contacts and calendars copy, if one runs."""
+        nights' copies, oldest first, with the one running now. Then what
+        the host writes to the mirror folder, if it does: the nights of
+        their mail, contacts and calendars copy, and their jobs' health."""
+        config = self.server.config
+        jobs = host_record(config, "jobs")
         result = {}
-        for user in self.server.config.users:
-            sync = records.read(self.server.config, user, "sync")
+        for user in config.users:
+            sync = records.read(config, user, "sync")
             current = sync.get("current") if sync.get("state") == "syncing" else None
-            try:
-                mirror = json.loads((self.server.config.mirror / f"{user}.json").read_text())
-            except FileNotFoundError:
-                mirror = {}
+            mirror = host_record(config, user)
             result[user] = {
                 "photos": {"library": sync.get("library"), "runs": sync.get("runs", []), "current": current},
-                "mirror": {"runs": mirror.get("runs", [])},
+                "mirror": {"runs": mirror.get("runs", []), "current": mirror.get("current")},
+                "jobs": {"updated_at": jobs.get("updated_at"), **jobs.get("users", {}).get(user, {})},
             }
         return result
+
+    def events(self):
+        """The status and stats each time they change, as server-sent
+        events, with a comment every 15 seconds to keep the line open."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        last, quiet = None, 0.0
+        try:
+            while True:
+                data = json.dumps({"status": self.status(), "stats": self.stats()})
+                if data != last:
+                    self.wfile.write(f"data: {data}\n\n".encode())
+                    last, quiet = data, 0.0
+                elif quiet >= 15:
+                    self.wfile.write(b": still here\n\n")
+                    quiet = 0.0
+                self.wfile.flush()
+                time.sleep(self.server.event_interval)
+                quiet += self.server.event_interval
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def json(self, status, body):
         self.reply(status, json.dumps(body).encode(), "application/json")
@@ -155,4 +182,12 @@ def make_server(config, host, port):
     server.config = config
     server.signins = SignIns(config)
     server.push = Push(config)
+    server.event_interval = 1.0
     return server
+
+
+def host_record(config, name):
+    try:
+        return json.loads((config.mirror / f"{name}.json").read_text())
+    except (FileNotFoundError, ValueError):
+        return {}

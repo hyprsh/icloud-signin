@@ -25,7 +25,7 @@ def run(config, user, poll=1.0):
     # container's first process, Python would ignore it without a handler.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     record = records.read(config, user, "sync")
-    night = {"started_at": records.now(), "new": 0, "failed": 0, "errors": []}
+    night = {"started_at": records.now(), "new": 0, "failed": 0, "errors": [], "bytes": 0, "checked": 0, "total": None}
     records.write(config, user, "sync", {**record, "state": "syncing", "current": night})
     try:
         return _sync(config, user, record, night, poll)
@@ -35,6 +35,9 @@ def run(config, user, poll=1.0):
 
 
 def finish(config, user, record, night, state):
+    # The last file and the log are for watching a copy run.
+    night.pop("last_file", None)
+    night.pop("log", None)
     night.update(state=state, finished_at=records.now())
     record.update(state=state, finished_at=night["finished_at"], current=None)
     record["runs"] = (record.get("runs", []) + [night])[-RUNS:]
@@ -76,7 +79,7 @@ def _watch(config, user, record, night, run, poll):
                 flush=True,
             )
             return EXPIRED
-        if count(night, run):
+        if count(night, run, status):
             records.write(config, user, "sync", {**record, "state": "syncing", "current": night})
         time.sleep(poll)
 
@@ -88,13 +91,22 @@ def _watch(config, user, record, night, run, poll):
     return code
 
 
-def count(night, run):
-    """Brings the night's counts up to icloudpd's log, and says whether they
-    changed."""
-    new, errors = run.downloaded, run.errors[:ERRORS]
-    changed = (new, len(run.errors)) != (night["new"], night["failed"])
-    night.update(new=new, failed=len(run.errors), errors=errors)
-    return changed
+def count(night, run, status=None):
+    """Brings the night up to icloudpd's log and its WebUI's progress: the
+    items it has checked of the library's total. Says whether it changed."""
+    before = dict(night)
+    night.update(
+        new=run.downloaded,
+        failed=len(run.errors),
+        errors=run.errors[:ERRORS],
+        bytes=run.bytes,
+        last_file=run.last_file,
+        log=list(run.log),
+    )
+    progress = (status or {}).get("progress") or {}
+    if progress.get("photos_count"):
+        night.update(checked=progress["photos_counter"], total=progress["photos_count"])
+    return night != before
 
 
 def library(folder):

@@ -146,5 +146,41 @@ class MirrorTest(PageTest):
         (self.config.mirror / "alice.json").write_text(json.dumps({"runs": [night]}))
         _, body = self.get("/api/stats")
         stats = json.loads(body)
-        self.assertEqual(stats["alice"]["mirror"], {"runs": [night]})
-        self.assertEqual(stats["bob"]["mirror"], {"runs": []})
+        self.assertEqual(stats["alice"]["mirror"], {"runs": [night], "current": None})
+        self.assertEqual(stats["bob"]["mirror"], {"runs": [], "current": None})
+
+    def test_a_running_mail_copy_says_which_part_it_is_on(self):
+        self.config.mirror.mkdir()
+        current = {"started_at": "2026-12-06T01:00:00+01:00", "part": "mail"}
+        (self.config.mirror / "alice.json").write_text(json.dumps({"runs": [], "current": current}))
+        _, body = self.get("/api/stats")
+        self.assertEqual(json.loads(body)["alice"]["mirror"]["current"], current)
+
+    def test_the_jobs_health_comes_from_the_host(self):
+        self.config.mirror.mkdir()
+        photos = {"state": "inactive", "status": 0, "last_start": "2026-12-06T01:30:00+01:00",
+                  "last_end": "2026-12-06T01:52:00+01:00", "next": "2026-12-07T01:30:00+01:00"}
+        (self.config.mirror / "jobs.json").write_text(json.dumps({
+            "updated_at": "2026-12-06T14:00:00+01:00", "users": {"alice": {"photos": photos}}}))
+        _, body = self.get("/api/stats")
+        stats = json.loads(body)
+        self.assertEqual(stats["alice"]["jobs"], {"updated_at": "2026-12-06T14:00:00+01:00", "photos": photos})
+        self.assertEqual(stats["bob"]["jobs"], {"updated_at": "2026-12-06T14:00:00+01:00"})
+
+
+class EventsTest(PageTest):
+    def event(self, response):
+        while True:
+            line = response.readline().decode()
+            if line.startswith("data: "):
+                return json.loads(line[len("data: "):])
+
+    def test_the_event_stream_sends_each_change(self):
+        self.server.event_interval = 0.1
+        with urlopen(self.url + "/api/events", timeout=5) as response:
+            self.assertEqual(response.headers["Content-Type"], "text/event-stream")
+            first = self.event(response)
+            self.assertEqual(first["status"]["alice"]["photos"]["state"], "expired")
+            self.assertIn("alice", first["stats"])
+            records.write(self.config, "alice", "sync", {"state": "syncing"})
+            self.assertEqual(self.event(response)["status"]["alice"]["photos"]["state"], "syncing")
