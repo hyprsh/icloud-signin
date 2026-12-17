@@ -1,2 +1,2 @@
-icloudpd==1.35.0
+icloudpd==1.36.2
 cryptography==51.0.1
